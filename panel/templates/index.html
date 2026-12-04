@@ -1,11 +1,5 @@
 {% extends "_base.html" %}
 {% block tete %}
-  <link rel="manifest" id="lien-manifeste" crossorigin="use-credentials" href="/manifest.webmanifest?a={{ prefs.accent }}">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="cinéthèque">
-  <link rel="apple-touch-icon" sizes="180x180" type="image/png" id="lien-icone-app" href="{{ apple_touch_icon(prefs.accent) }}">
   {#- Connexion anticipée au CDN d'images TMDB : moins d'attente au premier affichage. #}
   <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
   <link rel="dns-prefetch" href="https://image.tmdb.org">
@@ -217,12 +211,14 @@
                   <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg></span>
                   <span class="tx">Page d'accueil<small>Rangées et carte « Reprendre »</small></span>
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                {% if can('admin_password') %}
-                <a class="li" href="#parametres/motdepasse" data-reg="motdepasse" data-mots="mot de passe connexion sécurité">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span>
-                  <span class="tx">Mot de passe<small>Connexion locale du super-admin</small></span>
+                <a class="li" href="#parametres/compte" data-reg="compte" data-mots="mon compte nom e-mail mail déconnecter déconnexion authentik mot de passe google">
+                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>
+                  <span class="tx">Mon compte<small>{{ passerelle.email or moi }}</small></span>
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                {% endif %}
+                <a class="li" href="#parametres/installer" data-reg="installer" data-mots="téléphone écran d'accueil installer appli application raccourci iphone android ordinateur">
+                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></span>
+                  <span class="tx">Sur le téléphone<small>Ajouter à l'écran d'accueil</small></span>
+                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
               </div>
             </div>
 
@@ -289,15 +285,15 @@
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
                 {% endif %}
                 {% if is_super_admin %}
-                <a class="li" href="#parametres/tmdb" data-reg="tmdb" data-mots="avancé clé api tmdb région themoviedb">
+                <a class="li" href="#parametres/tmdb" data-reg="tmdb" data-mots="avancé clé api tmdb langue pays région fuseau horaire sorties themoviedb">
                   <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg></span>
-                  <span class="tx">Clé TMDB<small>Avancé · fiches, recherche, suggestions</small></span>
+                  <span class="tx">TMDB, langue et pays<small>Clé, langue des fiches, pays des sorties, fuseau</small></span>
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/cloudflare" data-reg="cloudflare" data-mots="avancé cloudflare access jwt équipe aud diagnostic connexion automatique">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg></span>
-                  <span class="tx">Cloudflare Access<small>Avancé · connexion automatique</small></span>
+                <a class="li" href="#parametres/acces" data-reg="acces" data-mots="avancé accès permissions comptes profils voir en tant que mise à jour passerelle authentik groupes">
+                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
+                  <span class="tx">Accès<small>Qui peut gérer les comptes et mettre à jour</small></span>
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/mcp" data-reg="mcp" data-mots="avancé connecteur claude mcp clé api">
+                <a class="li" href="#parametres/mcp" data-reg="mcp" data-mots="avancé connecteur claude mcp oauth déconnecter clé api">
                   <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg></span>
                   <span class="tx">Connecteur Claude (MCP)<small id="reg-mcp-etat">Avancé · piloter le site avec Claude</small></span>
                   <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
@@ -337,7 +333,7 @@
               <div class="reg-sec">
                 <div class="lbl-mono">Icône sur l'écran d'accueil</div>
                 <div class="icone-app">
-                  <img id="reg-icone-apercu" src="/static/icones/{{ prefs.accent }}-180.png" width="64" height="64" alt="Aperçu de l'icône">
+                  <img id="reg-icone-apercu" src="/apple-touch-icon-{{ prefs.accent }}.png" width="64" height="64" alt="Aperçu de l'icône">
                   <p>L'icône reprend ta couleur d'accent. Ajoute cinéthèque à ton écran d'accueil pour l'ouvrir comme une vraie app, en plein écran.</p>
                 </div>
                 <p class="icone-deja" id="reg-icone-deja" hidden>Tu utilises déjà cinéthèque depuis ton écran d'accueil. Pour changer la couleur de l'icône, suis les étapes ci-dessous après avoir supprimé l'ancienne.</p>
@@ -406,20 +402,65 @@
               </div>
             </section>
 
-            {% if can('admin_password') %}
-            <section class="carte reg-panneau" data-reg="motdepasse" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-lock"/></svg>Mot de passe</h2>
-              <p class="intro">Le mot de passe de la connexion locale (super-admin). 8 caractères minimum.</p>
-              <form class="form" id="reg-mdp-form" autocomplete="on">
-                <div><label class="lbl" for="reg-mdp-actuel">Mot de passe actuel</label>
-                  <input id="reg-mdp-actuel" class="input" type="password" autocomplete="current-password" required></div>
-                <div><label class="lbl" for="reg-mdp-nouveau">Nouveau mot de passe</label>
-                  <input id="reg-mdp-nouveau" class="input" type="password" autocomplete="new-password" minlength="8" required></div>
-                <div class="ligne"><button class="btn pri" type="submit">Changer le mot de passe</button>
-                  <span class="statut" id="reg-mdp-statut" role="status"></span></div>
-              </form>
+            <section class="carte reg-panneau" data-reg="compte" hidden>
+              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-user"/></svg>Mon compte</h2>
+              <p class="intro">Ton compte est le même pour tous les sites de la passerelle. Mot de passe, connexion Google et appareils se règlent dans Authentik.</p>
+              <div class="reg-l">
+                <div class="tx"><b>{{ passerelle.nom or passerelle.email or moi }}</b><span>{{ passerelle.email or moi }}</span></div>
+                {% if is_super_admin %}<span class="role-badge role-super">super-admin</span>{% else %}<span class="role-badge role-membre">membre</span>{% endif %}
+              </div>
+              {% if passerelle.groupes %}
+              <div class="reg-l">
+                <div class="tx"><b>Groupes</b><span>{{ passerelle.groupes|join(", ") }}</span></div>
+              </div>
+              {% endif %}
+              <div class="ligne reg-sec">
+                <a class="btn pri" href="{{ lien_mon_compte }}"><svg class="i s18" aria-hidden="true"><use href="#i-key"/></svg>Mot de passe et Google</a>
+                <a class="btn" href="{{ lien_deconnexion }}"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg>Se déconnecter</a>
+              </div>
+              <p class="muted petit">« Se déconnecter » te déconnecte de tous les sites de la passerelle.</p>
             </section>
-            {% endif %}
+
+            <section class="carte reg-panneau" data-reg="installer" hidden>
+              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-download"/></svg>Sur le téléphone</h2>
+              <p class="intro">cinéthèque s'installe comme une appli, sans store : sur le téléphone et sur l'ordinateur. Elle s'ouvre alors en plein écran, avec son icône.</p>
+              <div class="reg-sec">
+                <div class="lbl-mono">Ajouter à l'écran d'accueil</div>
+                <div class="icone-app">
+                  <img id="reg-pwa-apercu" src="/apple-touch-icon-{{ prefs.accent }}.png" width="64" height="64" alt="Icône de cinéthèque">
+                  <p id="reg-pwa-etat">Utilise le bouton « Installer » quand il apparaît, sinon suis les étapes de ton appareil ci-dessous.</p>
+                </div>
+                <div class="ligne reg-sec">
+                  <button class="btn pri" type="button" id="reg-pwa-installer" hidden><svg class="i s18" aria-hidden="true"><use href="#i-download"/></svg>Installer</button>
+                </div>
+              </div>
+              <div class="icone-etapes">
+                <div>
+                  <b>iPhone / iPad (Safari)</b>
+                  <ol>
+                    <li>Ouvre cinéthèque dans <b>Safari</b>.</li>
+                    <li>Touche <b>Partager</b> (le carré avec une flèche vers le haut).</li>
+                    <li>Choisis <b>Sur l'écran d'accueil</b>, laisse « Ouvrir comme app web » activé, puis <b>Ajouter</b>.</li>
+                  </ol>
+                </div>
+                <div>
+                  <b>Android (Chrome)</b>
+                  <ol>
+                    <li>Touche le bouton <b>Installer</b> ci-dessus s'il est là.</li>
+                    <li>Sinon : le menu <b>⋮</b> en haut à droite, puis <b>Installer l'application</b> (ou <b>Ajouter à l'écran d'accueil</b>).</li>
+                    <li>Confirme avec <b>Installer</b>.</li>
+                  </ol>
+                </div>
+                <div>
+                  <b>Ordinateur (Chrome ou Edge)</b>
+                  <ol>
+                    <li>Clique <b>Installer</b> ci-dessus, ou l'icône d'installation au bout de la barre d'adresse (un écran avec une flèche).</li>
+                    <li>Sinon, Chrome : menu <b>⋮</b> → « Caster, enregistrer et partager » → « Installer la page en tant qu'application ». Edge : menu <b>…</b> → « Applications » → « Installer ce site en tant qu'application ».</li>
+                  </ol>
+                </div>
+              </div>
+              <p class="icone-note">L'icône reprend ta couleur d'accent (Apparence). Le téléphone garde l'icône du jour où tu l'as ajoutée : pour changer de couleur, supprime l'ancienne puis ajoute-la de nouveau.</p>
+            </section>
 
             {% if is_super_admin %}
             <section class="carte reg-panneau" data-reg="plateformes" hidden>
@@ -499,13 +540,17 @@
 
             {% if is_super_admin %}
             <section class="carte reg-panneau" data-reg="tmdb" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-key"/></svg>Clé TMDB</h2>
+              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-key"/></svg>TMDB, langue et pays</h2>
               <p class="intro">Gratuite sur themoviedb.org : c'est elle qui remplit les fiches, la recherche et les suggestions. <a href="#aide/tmdb">Comment l'obtenir</a></p>
               <form class="form" id="reg-tmdb-form">
                 <div><label class="lbl" for="reg-tmdb-cle">Clé API (v3)</label>
                   <input id="reg-tmdb-cle" class="input" type="password" autocomplete="off" placeholder="Laisse vide pour garder la clé actuelle"></div>
-                <div><label class="lbl" for="reg-region">Pays des plateformes <button type="button" class="q" data-q="region" aria-label="Explication">?</button></label>
+                <div><label class="lbl" for="reg-langue">Langue des fiches <button type="button" class="q" data-q="langue" aria-label="Explication">?</button></label>
+                  <input id="reg-langue" class="input" type="text" maxlength="5" autocapitalize="off" spellcheck="false" placeholder="fr-FR" style="max-width:120px"></div>
+                <div><label class="lbl" for="reg-region">Pays des sorties et des plateformes <button type="button" class="q" data-q="region" aria-label="Explication">?</button></label>
                   <input id="reg-region" class="input" type="text" maxlength="2" autocapitalize="characters" placeholder="FR" style="max-width:120px"></div>
+                <div><label class="lbl" for="reg-fuseau">Fuseau horaire <button type="button" class="q" data-q="fuseau" aria-label="Explication">?</button></label>
+                  <input id="reg-fuseau" class="input" type="text" autocapitalize="off" spellcheck="false" placeholder="Europe/Paris" style="max-width:220px"></div>
                 <div class="ligne">
                   <button class="btn pri" type="submit">Enregistrer</button>
                   <button class="btn" type="button" id="reg-tmdb-test">Tester la clé</button>
@@ -514,39 +559,57 @@
               </form>
             </section>
 
-            <section class="carte reg-panneau" data-reg="cloudflare" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-cloud"/></svg>Cloudflare Access</h2>
-              <p class="intro">Derrière Cloudflare Access, tu es connecté sans mot de passe. Par l'adresse IP locale, le mot de passe reste demandé.</p>
-              <div class="reg-l">
-                <div class="tx"><b>Connexion automatique</b><span>Utiliser l'e-mail validé par Cloudflare pour te connecter.</span></div>
-                <input type="checkbox" class="sw" id="reg-cf-sso" aria-label="Connexion automatique Cloudflare">
+            <section class="carte reg-panneau" data-reg="acces" hidden>
+              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-shield"/></svg>Accès</h2>
+              <p class="intro">Qui peut <b>entrer</b> sur cinéthèque se règle dans le hub de la passerelle (Sites → cinéthèque → « Réservé à certains groupes »). Ici, ce que chacun peut faire une fois entré. Chaque choix s'enregistre tout de suite.</p>
+              <div class="form reg-sec">
+                <div><label class="lbl" for="reg-cap-account_management">Gestion des comptes</label>
+                  <select class="select" id="reg-cap-account_management" data-cap="cap_account_management">
+                    <option value="off">Site perso : chaque personne admise a son compte, créé tout seul</option>
+                    <option value="super_admin">Site géré : le super-admin valide chaque nouveau compte</option>
+                  </select></div>
+                <div><label class="lbl" for="reg-cap-profiles">« Voir en tant que » (profils)</label>
+                  <select class="select" id="reg-cap-profiles" data-cap="cap_profiles">
+                    <option value="off">Personne</option>
+                    <option value="super_admin">Super-admin</option>
+                  </select></div>
+                <div><label class="lbl" for="reg-cap-site_update">Bouton « Mettre à jour le site »</label>
+                  <select class="select" id="reg-cap-site_update" data-cap="cap_site_update">
+                    <option value="off">Personne</option>
+                    <option value="super_admin">Super-admin</option>
+                    <option value="membre">Tous les comptes</option>
+                  </select></div>
               </div>
-              <form class="form reg-sec" id="reg-cf-form">
-                <div><label class="lbl" for="reg-cf-team">Équipe <button type="button" class="q" data-q="cf-team" aria-label="Explication">?</button></label>
-                  <input id="reg-cf-team" class="input" type="text" placeholder="ex. super-nono" autocomplete="off"></div>
-                <div><label class="lbl" for="reg-cf-aud">AUD de l'application Access</label>
-                  <input id="reg-cf-aud" class="input" type="text" autocomplete="off"></div>
-                <div class="reg-l">
-                  <div class="tx"><b>Vérifier le jeton (JWT)</b><span>Recommandé : refuse un jeton qui ne vient pas de ton équipe.</span></div>
-                  <input type="checkbox" class="sw" id="reg-cf-verify" aria-label="Vérifier le JWT">
-                </div>
-                <div class="ligne">
-                  <button class="btn pri" type="submit">Enregistrer</button>
-                  <button class="btn" type="button" id="reg-cf-diag">Diagnostic</button>
-                </div>
-              </form>
-              <pre class="bloc-code" id="reg-cf-sortie" hidden></pre>
             </section>
 
             <section class="carte reg-panneau" data-reg="mcp" hidden>
               <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-plug"/></svg>Connecteur Claude (MCP)</h2>
-              <p class="intro">Permet à Claude de vérifier et de piloter le site. L'accès passe par une clé dédiée, différente du mot de passe et de la clé TMDB, affichée une seule fois.</p>
-              <p>État : <b id="reg-mcp-statut">…</b></p>
+              <p class="intro">Claude vérifie et pilote le site avec ton compte. La connexion se fait par la passerelle : dans Claude, « Se connecter », puis « Autoriser » sur cinéthèque.</p>
+              <div class="lbl-mono">Adresse du connecteur</div>
+              <div class="copie"><code id="reg-mcp-adresse">{{ adresse_site or '' }}/api/mcp</code><button type="button" class="btn xs" data-copier-mcp>
+                <svg class="i s16" aria-hidden="true"><use href="#i-copy"/></svg>Copier</button></div>
+              <ol class="petit soft">
+                <li>Claude → Paramètres → Connecteurs → Ajouter un connecteur personnalisé.</li>
+                <li>Colle l'adresse ci-dessus ; laisse <b>Client ID</b> et <b>secret</b> vides.</li>
+                <li>« Se connecter », puis « Autoriser » sur la page de cinéthèque.</li>
+              </ol>
+              <p class="soft" id="reg-mcp-pour"></p>
               <div class="ligne reg-sec">
-                <button class="btn pri" type="button" id="reg-mcp-gen"><svg class="i s18" aria-hidden="true"><use href="#i-key"/></svg>Générer une clé</button>
-                <button class="btn dn" type="button" id="reg-mcp-revoquer">Révoquer</button>
+                <button class="btn dn" type="button" id="reg-mcp-deco"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg>Déconnecter Claude</button>
+                <span class="statut" id="reg-mcp-deco-statut" role="status"></span>
               </div>
-              <div id="reg-mcp-cle" hidden></div>
+              <p class="muted petit">« Déconnecter Claude » coupe d'un coup tous les connecteurs déjà autorisés sur ce site : il faudra refaire « Se connecter ».</p>
+
+              <div class="reg-sec">
+                <div class="lbl-mono">Ancienne adresse (clé API) — en attendant la reconnexion</div>
+                <p class="soft">L'ancienne adresse <code>/mcp</code> avec sa clé dédiée marche encore. Une fois Claude reconnecté sur la nouvelle adresse, révoque la clé ci-dessous.</p>
+                <p>État : <b id="reg-mcp-statut">…</b></p>
+                <div class="ligne">
+                  <button class="btn" type="button" id="reg-mcp-gen"><svg class="i s18" aria-hidden="true"><use href="#i-key"/></svg>Générer une clé</button>
+                  <button class="btn dn" type="button" id="reg-mcp-revoquer">Révoquer</button>
+                </div>
+                <div id="reg-mcp-cle" hidden></div>
+              </div>
             </section>
             {% endif %}
 
@@ -631,11 +694,9 @@
               <li><span class="kbd">Échap</span> : fermer la fiche ou le menu ouvert.</li></ul></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-shield"/></svg>Compte et sécurité</div>
-          <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-lock"/></svg>J'ai oublié mon mot de passe<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Depuis le serveur (console Proxmox ou SSH), lance cette commande puis choisis un nouveau mot de passe :</p>
-              <pre>sudo bash /opt/cinetheque/scripts/reset-admin-password.sh</pre></div></details>
-          <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-cloud"/></svg>Pourquoi je n'ai pas besoin de mot de passe ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Derrière Cloudflare Access, ton e-mail est déjà vérifié : tu es connecté automatiquement. Par l'adresse IP locale, le mot de passe reste demandé.{% if is_super_admin %} Réglable dans <a href="#parametres/cloudflare">Paramètres → Cloudflare Access</a>.{% endif %}</p></div></details>
+          <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-lock"/></svg>Comment je me connecte ? J'ai oublié mon mot de passe<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>La connexion se fait sur la passerelle, la même pour tous les sites : cinéthèque n'a plus de mot de passe à lui. Mot de passe oublié, connexion Google, appareils : tout se règle dans <a href="{{ lien_mon_compte }}">ton compte Authentik</a>.</p>
+              <p><a href="#parametres/compte">Paramètres → Mon compte</a> montre avec quel compte tu es connecté et permet de te déconnecter.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-download"/></svg>Tes données</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-download"/></svg>Comment sauvegarder mes données ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
@@ -698,7 +759,7 @@
   "tmdb": tmdb_ok,
   "imp": impersonation is not none,
   "prefs": prefs,
-  "caps": {"maj": can('site_update'), "mdp": can('admin_password'),
+  "caps": {"maj": can('site_update'),
            "comptes": can('account_management') or can('profiles')},
   "logout": url_for('pages.logout'),
   "comptes": url_for('accounts.comptes_page'),

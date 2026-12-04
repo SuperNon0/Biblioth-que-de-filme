@@ -69,5 +69,7 @@ pct exec "$CTID" -- bash -c "
 
 IP=$(pct exec "$CTID" -- hostname -I | awk '{print $1}')
 log "✅ cinéthèque déployé dans le conteneur $CTID."
-echo   "   → http://$IP:$PANEL_PORT"
-echo   "   → Mot de passe admin affiché ci-dessus (dans la sortie de l'install)."
+echo   "   → Site local : http://$IP:$PANEL_PORT (réservé à la passerelle Authentik)"
+echo   "   → Mets PASSERELLE_CLE dans /etc/cinetheque/.env du conteneur, puis"
+echo   "     pct exec $CTID -- systemctl restart cinetheque-panel"
+echo   "   → Ajoute le site dans le hub : sous-domaine cine, cible $IP:$PANEL_PORT."

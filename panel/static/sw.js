@@ -1,8 +1,10 @@
 /* Service worker de cinéthèque (PWA).
-   Met en cache la coquille de l'app pour un démarrage rapide et un affichage
-   même hors ligne. Les appels /api/ et /media/ ne sont jamais mis en cache.
-   Le nom de la copie suit la version du site (posé par le serveur) : chaque
-   mise à jour efface l'ancienne copie toute seule. */
+   RÉSEAU D'ABORD : chaque page et chaque fichier viennent du serveur ; la copie
+   locale ne sert que hors ligne. Ainsi une mise à jour se voit tout de suite,
+   jamais un vieux JS. Les appels /api/ et /media/, les adresses de la
+   passerelle (/outpost.goauthentik.io/) et les icônes ne sont jamais mis en
+   cache. Le nom de la copie suit la version du site et l'empreinte du contenu
+   des fichiers (posé par le serveur) : chaque mise à jour efface l'ancienne. */
 const CACHE = "cinetheque-__VERSION__";
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -17,50 +19,28 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" ||
+  if (e.request.method !== "GET" || url.origin !== self.location.origin ||
       url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/") ||
-      url.pathname.startsWith("/apple-touch-icon")) {
+      url.pathname.startsWith("/outpost.goauthentik.io/") || url.pathname.startsWith("/mcp") ||
+      url.pathname.startsWith("/apple-touch-icon") || url.pathname.startsWith("/icones/")) {
     return;
   }
-  const isHTML = e.request.mode === "navigate" ||
-    (e.request.headers.get("accept") || "").includes("text/html");
-  if (isHTML) {
-    // Pages : la coquille en cache s'affiche INSTANTANÉMENT au lancement, tout
-    // en revalidant via le réseau. On laisse au réseau un court délai de grâce
-    // (1,2 s) : s'il répond vite (cas d'une mise à jour), on sert la version
-    // fraîche ; sinon on sert le cache tout de suite (plus de latence), et le
-    // cache est mis à jour en arrière-plan pour le prochain lancement.
-    e.respondWith((async () => {
-      const cache = await caches.open(CACHE);
-      const cached = await cache.match(e.request);
-      const net = fetch(e.request).then((resp) => {
-        if (resp && resp.ok && resp.type === "basic") {
-          cache.put(e.request, resp.clone()).catch(() => {});
-        }
-        return resp;
-      }).catch(() => null);
-      if (cached) {
-        const fast = await Promise.race([
-          net, new Promise((r) => setTimeout(() => r("timeout"), 1200)),
-        ]);
-        return (fast && fast !== "timeout") ? fast : cached;
+  e.respondWith((async () => {
+    try {
+      const resp = await fetch(e.request);
+      // Jamais d'erreur ni de redirection (page de connexion de la passerelle) en cache.
+      if (resp && resp.ok && resp.type === "basic" && !resp.redirected) {
+        const copie = resp.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copie)).catch(() => {});
       }
-      return (await net) || (await cache.match("/")) || fetch(e.request);
-    })());
-    return;
-  }
-  // Autres ressources (versionnées via ?v=) : cache d'abord, réseau en secours.
-  e.respondWith(
-    caches.match(e.request).then((cached) => cached ||
-      fetch(e.request).then((resp) => {
-        // Jamais d'erreur ni de redirection (page de connexion Cloudflare) en cache.
-        if (resp && resp.ok && resp.type === "basic") {
-          // Copie prise tout de suite : une fois la réponse rendue à la page,
-          // son corps est consommé et clone() échouait (rien n'était mis en cache).
-          const copy = resp.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
-        }
-        return resp;
-      }))
-  );
+      return resp;
+    } catch (err) {
+      // Hors ligne : la dernière copie, ou la page d'accueil pour une navigation.
+      const cache = await caches.open(CACHE);
+      const copie = await cache.match(e.request) ||
+        (e.request.mode === "navigate" ? await cache.match("/") : undefined);
+      if (copie) return copie;
+      throw err;
+    }
+  })());
 });

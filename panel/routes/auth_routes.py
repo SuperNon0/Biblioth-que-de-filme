@@ -1,70 +1,55 @@
-"""Parcours de connexion (gateway) — auth v2.
+"""Parcours d'accès : que montrer à une personne connectée par la passerelle.
 
-`gateway()` implémente l'arbre de décision de la spec §4 :
+La connexion elle-même (mot de passe, Google…) est faite par Authentik, avant
+le site. Ici, on regarde seulement le compte du site, retrouvé par e-mail :
 
-    cf_access_email() ?
-       ├─ None (accès LAN)     → login.html (mot de passe super-admin)
-       └─ e-mail vérifié :
-            compte inexistant  → demande.html (site géré)  /  auto-actif (site perso)
+    identité de la passerelle ?
+       ├─ non (accès direct, en-têtes forgés) → connexion.html (401)
+       └─ oui :
+            compte inexistant (site géré) → demande.html
             etat == pending    → attente.html
             etat == refused    → refus.html
             etat == bloque     → bloque.html
-            etat == actif      → connexion puis application
+            etat == actif      → application
 """
 import time
 
-from flask import (Blueprint, redirect, render_template, request, session,
-                   url_for)
+from flask import Blueprint, redirect, render_template, url_for
 
 import auth
 import db
-from context import cfg
 
 bp = Blueprint("auth", __name__, url_prefix="/acces")
 
 
-def _view_email(email):
-    return {"email": email}
-
-
 @bp.get("")
 def gateway():
-    """Point d'entrée du parcours de connexion (redirige l'app si déjà connecté)."""
-    c = auth.current_compte()
-    if c and c["etat"] == "actif":
-        return redirect(url_for("pages.index"))
-
-    email = auth.cf_access_email()
-    if not email:
-        # Accès LAN (hors Cloudflare) : mot de passe du super-admin de base.
-        if not cfg().get("allow_local_login", True):
-            return render_template("login.html", error="Connexion locale désactivée."), 403
-        return render_template("login.html", error=None)
-
-    row = db.q1("SELECT * FROM comptes WHERE email = ?", (email,))
+    """Point d'entrée du parcours d'accès (renvoie vers l'app si tout va bien)."""
+    u = auth.utilisateur()
+    if u is None:
+        return render_template("connexion.html"), 401
+    row = auth.compte_reel()
     if row is None:
-        # Site « perso » : cloudflare_sso() a normalement déjà créé+connecté.
-        # Site « géré » : on propose de demander un accès.
-        return render_template("demande.html", **_view_email(email))
+        return render_template("demande.html", email=u.email)
     etat = row["etat"]
     if etat == "actif":
-        auth.login_compte(row)
         return redirect(url_for("pages.index"))
     if etat == "pending":
-        return render_template("attente.html", envoye=row["cree"], **_view_email(email))
+        return render_template("attente.html", envoye=row["cree"], email=u.email)
     if etat == "refused":
-        return render_template("refus.html", **_view_email(email))
+        return render_template("refus.html", email=u.email)
     if etat == "bloque":
-        return render_template("bloque.html", **_view_email(email))
-    return render_template("demande.html", **_view_email(email))
+        return render_template("bloque.html", email=u.email), 403
+    return render_template("demande.html", email=u.email)
 
 
 @bp.post("/demande")
 def request_access():
-    """Crée (ou ré-active) une demande d'accès `pending` pour l'e-mail Cloudflare."""
-    email = auth.cf_access_email()
-    if not email:
-        return redirect(url_for("auth.gateway"))
+    """Crée (ou ré-active) une demande d'accès `pending` pour cet e-mail."""
+    u = auth.utilisateur()
+    if u is None:
+        return render_template("connexion.html"), 401
+    email = u.email.lower()
     now = int(time.time())
     row = db.q1("SELECT id, etat FROM comptes WHERE email = ?", (email,))
     if row is None:

@@ -1,7 +1,8 @@
-"""Paramètres : mot de passe, clé API TMDB, sauvegarde/export, import.
+"""Réglages : clé API TMDB, langue, pays, fuseau, notifications, accès,
+sauvegarde/export, import, version et mise à jour.
 
-- Mot de passe admin modifiable (compte unique, conforme au CDC).
-- Clé API TMDB + région, stockées dans le magasin de réglages inscriptible.
+- Tout ce qui se règle ici est enregistré dans la base (``settings_store``) et
+  passe avant le ``.env`` et le config.json.
 - Export complet des données (fichier JSON de secours) et réimport.
 """
 import os
@@ -25,7 +26,20 @@ UPDATE_SCRIPT = "/opt/cinetheque/scripts/update-panel.sh"
 # Réglages réservés au super-admin : l'URL de botpanel n'a pas de jeton, un
 # membre pourrait sinon poster sur le Discord.
 _REGLAGES_ADMIN = ("botpanel_url", "botpanel_slug_episode", "botpanel_slug_cine",
-                   "botpanel_slug_streaming", "cf_access_email")
+                   "botpanel_slug_streaming", "cap_account_management", "cap_profiles",
+                   "cap_site_update")
+_LANGUE = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
+_PAYS = re.compile(r"[A-Z]{2}")
+_NIVEAUX = ("off", "membre", "super_admin")
+
+
+def _fuseau_valide(nom):
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(nom)
+        return True
+    except Exception:  # noqa: BLE001 - nom inconnu, ou base des fuseaux absente
+        return False
 
 
 @bp.get("/settings")
@@ -35,7 +49,20 @@ def get_settings():
     if not auth.is_super_admin():
         for key in _REGLAGES_ADMIN:
             data.pop(key, None)
+    else:
+        # D'où vient chaque réglage (Réglages, .env, config, défaut) : affiché dans Avancé.
+        data["sources"] = {k: settings_store.source(k) for k in settings_store.EDITABLES}
     return jsonify(data)
+
+
+@bp.get("/moi")
+@auth.login_required
+def moi():
+    """Qui est connecté (passerelle) et quel compte du site lui correspond."""
+    u, c = auth.utilisateur(), auth.compte_reel()
+    return jsonify(email=(u.email if u else c["email"]), nom=(u.nom if u else ""),
+                   groupes=(u.groupes if u else []), admin_passerelle=bool(u and u.admin),
+                   compte={"id": c["id"], "role": c["role"], "etat": c["etat"]} if c else None)
 
 
 @bp.post("/settings")
@@ -50,6 +77,22 @@ def set_settings():
             # ne jamais écraser la clé TMDB par une valeur vide
             if str(data[key]).strip():
                 values[key] = str(data[key]).strip()
+        elif key == "tmdb_language":
+            if not _LANGUE.fullmatch(str(data[key]).strip()):
+                return jsonify(error="Langue invalide : écris-la comme fr-FR ou en-US."), 400
+            values[key] = str(data[key]).strip()
+        elif key == "tmdb_region":
+            if not _PAYS.fullmatch(str(data[key]).strip().upper()):
+                return jsonify(error="Le pays s'écrit en 2 lettres (ex. FR)."), 400
+            values[key] = str(data[key]).strip().upper()
+        elif key == "timezone":
+            if not _fuseau_valide(str(data[key]).strip()):
+                return jsonify(error="Fuseau inconnu (ex. Europe/Paris)."), 400
+            values[key] = str(data[key]).strip()
+        elif key.startswith("cap_"):
+            if str(data[key]) not in _NIVEAUX:
+                return jsonify(error="Niveau d'accès invalide."), 400
+            values[key] = str(data[key])
         elif isinstance(default, bool):
             values[key] = bool(data[key])
         elif isinstance(default, list):
@@ -101,14 +144,23 @@ def _git(src, *args):
         text=True, timeout=5, stderr=subprocess.DEVNULL).strip()
 
 
+def numero_version_dossier(config):
+    """Numéro du fichier ``VERSION`` du dépôt (sans contexte Flask), ou None.
+
+    Cherché dans ``source_dir``, puis à côté du code (développement)."""
+    for dossier in (config.get("source_dir", "/opt/cinetheque-src"),
+                    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")):
+        try:
+            with open(os.path.join(dossier, "VERSION"), encoding="utf-8") as handle:
+                return handle.read().strip() or None
+        except OSError:
+            continue
+    return None
+
+
 def numero_version():
-    """Numéro du fichier ``VERSION`` à la racine du dépôt (ex. « 26.1 »), ou None."""
-    try:
-        with open(os.path.join(cfg().get("source_dir", "/opt/cinetheque-src"), "VERSION"),
-                  encoding="utf-8") as handle:
-            return handle.read().strip() or None
-    except OSError:
-        return None
+    """Numéro du fichier ``VERSION`` à la racine du dépôt (ex. « 30.0 »), ou None."""
+    return numero_version_dossier(cfg())
 
 
 @bp.get("/version")

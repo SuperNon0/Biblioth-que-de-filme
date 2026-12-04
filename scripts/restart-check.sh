@@ -31,18 +31,23 @@ if host in ("0.0.0.0", "::"):
     host = "127.0.0.1"
 if ":" in host:
     host = f"[{host}]"
-print(f"http://{host}:{int(cfg.get('panel_port', 8080))}/sw.js")
+print(f"http://{host}:{int(cfg.get('panel_port', 8080))}")
 PY
 )
 
+# /sante répond « ok » sans connexion (v30+) ; /sw.js pour une version plus
+# ancienne remise en place par le retour arrière.
 repond() {
     python3 - "$URL" <<'PY'
 import sys, urllib.request
-try:
-    with urllib.request.urlopen(sys.argv[1], timeout=5) as resp:
-        sys.exit(0 if resp.status == 200 else 1)
-except Exception:
-    sys.exit(1)
+for chemin in ("/sante", "/sw.js"):
+    try:
+        with urllib.request.urlopen(sys.argv[1] + chemin, timeout=5) as resp:
+            if resp.status == 200:
+                sys.exit(0)
+    except Exception:
+        pass
+sys.exit(1)
 PY
 }
 

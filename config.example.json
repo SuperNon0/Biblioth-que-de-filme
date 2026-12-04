@@ -4,22 +4,18 @@
   "panel_port": 8080,
   "data_dir": "/opt/cinetheque/data",
   "db_file": "/opt/cinetheque/data/library.db",
-  "users_file": "/opt/cinetheque/data/users.json",
   "posters_dir": "/opt/cinetheque/data/posters",
   "source_dir": "/opt/cinetheque-src",
   "panel_service_name": "cinetheque-panel",
+
+  "superadmin_email": "toi@exemple.fr",
+
   "tmdb_api_key": "",
   "tmdb_language": "fr-FR",
   "tmdb_region": "FR",
-
-  "superadmin_email": "toi@gmail.com",
-  "cf_team_domain": "",
-  "cf_aud": "",
-  "cf_verify_jwt": true,
-  "allow_local_login": true,
+  "timezone": "Europe/Paris",
 
   "cap_account_management": "off",
   "cap_profiles": "super_admin",
-  "cap_admin_password": "super_admin",
   "cap_site_update": "super_admin"
 }

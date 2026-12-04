@@ -7,8 +7,11 @@ Chaque fonctionnalité sensible a un niveau requis, choisi à la création du si
     membre       → tout compte actif
     super_admin  → super-admin uniquement
 
-Le niveau vient de la config `cap_<clé>` (config.json / env). Cas particulier :
-`account_management` pilote aussi le modèle d'accès (voir auth.access_managed()).
+Le niveau se règle dans Réglages → Accès (enregistré dans les réglages du
+site), sinon dans `cap_<clé>` du config.json ou de l'environnement. Cas
+particulier : `account_management` pilote aussi le modèle d'accès (voir
+auth.access_managed()). Qui peut ENTRER sur le site se règle dans le hub de la
+passerelle, pas ici.
 """
 from functools import wraps
 
@@ -23,16 +26,13 @@ CAPABILITIES = {
     "account_management": (
         "Gestion des comptes",
         "Demandes d'accès, validation, refus, blocage, suppression, rôles. "
-        "Désactivée = site « perso » (utilisateurs auto-créés en actif).",
+        "Désactivée = site « perso » (chaque personne admise par la passerelle "
+        "a son compte, créé tout seul).",
         "super_admin"),
     "profiles": (
         "Profils & « se mettre à leur place »",
         "Voir les profils et les impersonner. N'a de sens que sur un site à "
         "données cloisonnées (chacun ses films).",
-        "super_admin"),
-    "admin_password": (
-        "Mot de passe administrateur",
-        "Changer le mot de passe admin dans les Paramètres.",
         "super_admin"),
     "site_update": (
         "Mise à jour du site",
@@ -42,8 +42,11 @@ CAPABILITIES = {
 
 
 def capability_level(key):
+    import settings_store
     default = CAPABILITIES[key][2]
-    val = (current_app.config["APP_CONFIG"].get(f"cap_{key}") or default).strip().lower()
+    val = settings_store.get(f"cap_{key}") or current_app.config["APP_CONFIG"].get(f"cap_{key}") \
+        or default
+    val = str(val).strip().lower()
     return val if val in LEVELS else default
 
 
@@ -55,7 +58,7 @@ def has_capability(key):
         return auth.is_super_admin()
     if auth.is_super_admin():
         return True
-    c = auth.current_compte()
+    c = auth.compte_reel()
     return bool(c and c["etat"] == "actif")
 
 
@@ -69,9 +72,9 @@ def require_capability(key):
     def decorator(view):
         @wraps(view)
         def wrapper(*args, **kwargs):
-            if auth.current_compte() is None:
+            if auth.compte_reel() is None:
                 if request.path.startswith("/api/"):
-                    return jsonify(error="Non authentifié"), 401
+                    return jsonify(error="Connexion requise."), 401
                 return redirect(url_for("auth.gateway"))
             if not has_capability(key):
                 if request.path.startswith("/api/"):

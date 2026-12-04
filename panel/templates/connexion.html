@@ -1,0 +1,13 @@
+{% extends "_base.html" %}
+{% block titre %}Connexion requise · cinéthèque{% endblock %}
+{% block classe %}login-page{% endblock %}
+{% block corps %}
+<main class="login-card">
+  <div class="login-logo">{% include "_logo.html" %}</div>
+  <div class="access-icon warn"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></div>
+  <h1 class="h-acces">Connexion requise</h1>
+  <p class="access-text">cinéthèque s'ouvre par son adresse publique : la connexion se fait sur la page de la passerelle, la même pour tous tes sites.</p>
+  <a class="btn pri w" href="{{ adresse_site }}/">Ouvrir cinéthèque</a>
+  <p class="access-note">Par l'adresse locale (IP et port), personne n'est reconnu : c'est voulu.</p>
+</main>
+{% endblock %}

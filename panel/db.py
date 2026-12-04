@@ -21,10 +21,10 @@ SCHEMA = """
 -- Fondation multi-comptes (socle « site-base », auth v2 §7) ------------------
 CREATE TABLE IF NOT EXISTS comptes (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    email         TEXT UNIQUE,                   -- e-mail Google (NULL: super-admin local seul)
+    email         TEXT UNIQUE,                   -- e-mail (X-Authentik-Email), en minuscules
     role          TEXT NOT NULL DEFAULT 'membre',-- super_admin | membre
     etat          TEXT NOT NULL DEFAULT 'pending',-- pending | actif | refused | bloque
-    mdp_hash      TEXT,                          -- uniquement pour le login local
+    mdp_hash      TEXT,                          -- ancien mot de passe (v≤29), plus utilisé
     cree          INTEGER,
     valide        INTEGER,
     bloque        INTEGER,
@@ -192,10 +192,47 @@ def _backup_once(suffix="avant-comptes"):
         shutil.copy2(_DB_PATH, bak)
 
 
+def sauvegarde_datee(db_file, version=None, motif=None, garder=10):
+    """Copie datée de la base, faite AVANT toute migration au démarrage.
+
+    Une copie par version du site (``data/sauvegardes/library-AAAAMMJJ-HHMMSS-
+    avant-v<version>.db``), par l'API de sauvegarde de SQLite (cohérente même
+    base ouverte). Les ``garder`` plus récentes sont conservées. Renvoie le
+    chemin de la copie, ou None si rien n'a été fait (base absente, déjà faite).
+    """
+    src = Path(db_file)
+    if not src.exists() or src.stat().st_size == 0:
+        return None
+    dossier = src.parent / "sauvegardes"
+    repere = dossier / ".derniere-version"
+    version = version or "inconnue"
+    try:
+        if motif is None and repere.read_text(encoding="utf-8").strip() == version:
+            return None
+    except OSError:
+        pass
+    dossier.mkdir(parents=True, exist_ok=True)
+    dest = dossier / f"{src.stem}-{time.strftime('%Y%m%d-%H%M%S')}-{motif or 'avant-v' + version}.db"
+    source = sqlite3.connect(src, timeout=30)
+    cible = sqlite3.connect(dest)
+    try:
+        source.backup(cible)
+    finally:
+        cible.close()
+        source.close()
+    if motif is None:
+        repere.write_text(version, encoding="utf-8")
+    anciennes = sorted(dossier.glob(f"{src.stem}-*.db"))
+    for vieille in anciennes[:-garder]:
+        vieille.unlink(missing_ok=True)
+    return str(dest)
+
+
 def bootstrap_accounts(superadmin_email="", superadmin_hash=None):
     """Amorce le super-admin et cloisonne le contenu existant (idempotent).
 
-    - crée le super-admin de base (login local via ``superadmin_hash`` + e-mail) ;
+    - installation neuve (aucun super-admin) : crée le super-admin de base avec
+      ``superadmin_email`` (il sera reconnu par la passerelle grâce à cet e-mail) ;
     - ajoute ``compte_id`` sur ``titres``/``listes`` si absent ;
     - remplace l'ancienne unicité globale par une unicité PAR compte ;
     - rattache TOUT le contenu orphelin (compte_id NULL) au super-admin de base.
@@ -223,46 +260,11 @@ def bootstrap_accounts(superadmin_email="", superadmin_hash=None):
     else:
         base_id = row["id"]
 
-    _reconcile_superadmin_email(conn, base_id, email)
     _cloisonner_existant(conn, base_id)
     # Recrée les éventuels index perdus lors d'une reconstruction de table.
     conn.executescript(SCHEMA)
     conn.commit()
     ensure_system_lists(base_id)
-
-
-def _reconcile_superadmin_email(conn, base_id, email):
-    """Garantit que l'e-mail du super-admin renseigné est bien SUR le compte de
-    base — pour que Cloudflare te reconnaisse comme super-admin.
-
-    Si cet e-mail est déjà porté par un AUTRE compte (ex. membre auto-créé avant
-    que l'e-mail soit configuré), on fusionne son contenu dans le super-admin de
-    base puis on supprime le doublon. Aucune donnée n'est perdue.
-    """
-    if not email:
-        return
-    try:
-        other = conn.execute(
-            "SELECT id FROM comptes WHERE email = ? AND id <> ?", (email, base_id)
-        ).fetchone()
-        if other is not None:
-            oid = other["id"]
-            # Récupère le contenu du compte parasite (OR IGNORE = on saute les
-            # éventuels doublons, effacés juste après).
-            conn.execute("UPDATE OR IGNORE titres SET compte_id = ? WHERE compte_id = ?", (base_id, oid))
-            conn.execute("UPDATE OR IGNORE listes SET compte_id = ? WHERE compte_id = ?", (base_id, oid))
-            # Suppression explicite : une base migrée depuis la v1 n'a pas de
-            # ON DELETE CASCADE sur compte_id (le DELETE du compte échouerait).
-            conn.execute("DELETE FROM titres WHERE compte_id = ?", (oid,))
-            conn.execute("DELETE FROM listes WHERE compte_id = ?", (oid,))
-            conn.execute("DELETE FROM comptes WHERE id = ?", (oid,))
-        conn.execute("UPDATE comptes SET email = ?, etat = 'actif' WHERE id = ?", (email, base_id))
-        conn.commit()
-    except sqlite3.Error as exc:
-        # Ne jamais empêcher le site de démarrer pour une fusion de comptes.
-        conn.rollback()
-        logging.getLogger("cinetheque.db").warning(
-            "Rattachement de l'e-mail super-admin impossible : %s", exc)
 
 
 def _cloisonner_existant(conn, base_id):
