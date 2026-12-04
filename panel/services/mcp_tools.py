@@ -2,7 +2,11 @@
 
 Principe : chaque outil est une **fine surcouche des routes /api/* du site**.
 L'appel est rejoué *dans le processus* (client de test Flask, aucun aller-retour
-réseau) avec la session du super-admin de base. Conséquences :
+réseau, donc sans repasser par la passerelle) au nom du compte que Claude
+représente : celui qui a cliqué « Autoriser » (OAuth), ou le super-admin de
+base pour une machine ou l'ancienne clé. L'appel interne porte le jeton
+``auth.INTERNE``, tiré au hasard au démarrage, qui ne quitte jamais le
+processus. Conséquences :
 
 - Claude voit et fait exactement ce que fait l'interface (mêmes règles, même
   cloisonnement par compte, mêmes erreurs) → idéal pour tester le vrai site ;
@@ -19,7 +23,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import unquote
 
-from flask import current_app
+from flask import current_app, g, has_app_context
 
 import auth
 import db
@@ -41,9 +45,11 @@ _ENDPOINTS_SENSIBLES = {
     "settings.reset_data", "settings.import_data", "settings.update",
     "settings.set_settings", "settings.repair_data", "settings.notif_test",
 }
-_BLUEPRINTS_SENSIBLES = {"accounts"}  # comptes, rôles, impersonation, mot de passe, Cloudflare
-# Jamais depuis le MCP : régénérer/révoquer sa propre clé couperait le connecteur.
-_ENDPOINTS_INTERDITS = {"mcp.generer_cle", "mcp.revoquer_cle"}
+_BLUEPRINTS_SENSIBLES = {"accounts"}  # comptes, rôles, impersonation
+# Jamais depuis le MCP : régénérer/révoquer sa propre clé, ou « Déconnecter
+# Claude », couperait le connecteur.
+_ENDPOINTS_INTERDITS = {"mcp.generer_cle", "mcp.revoquer_cle", "mcp_deconnecter",
+                        "mcp_autoriser", "mcp.endpoint_oauth"}
 _METHODES = ("GET", "POST", "PATCH", "DELETE")
 # Réponse brute d'appel_api plafonnée (GET /api/library brut : ~1 Mo).
 REPONSE_MAX = 50_000
@@ -58,36 +64,44 @@ class OutilErreur(Exception):
 
 # ── Appel interne d'une route du site ────────────────────────────────────────
 def _compte_mcp():
-    """Compte au nom duquel agit le MCP : le super-admin de base (Noë)."""
-    row = auth.base_admin_row() or db.q1(
-        "SELECT * FROM comptes WHERE role='super_admin' ORDER BY id LIMIT 1")
+    """Compte au nom duquel agit le MCP : celui de la requête /api/mcp ou /mcp
+    (posé par routes/mcp.py), sinon le super-admin de base (Noë)."""
+    cid = g.get("mcp_compte_id") if has_app_context() else None
+    row = auth.get_compte(cid) if cid else None
+    row = row or auth.base_admin_row()
     if not row:
         raise OutilErreur("Aucun compte super-admin : le site n'est pas initialisé.")
     return row
 
 
-def api(method, path, query=None, body=None, app=None):
-    """Rejoue ``METHOD path`` sur l'app, connecté en super-admin. → (statut, json).
+def api(method, path, query=None, body=None, app=None, compte_id=None):
+    """Rejoue ``METHOD path`` sur l'app, au nom du compte MCP. → (statut, json).
 
     Un contexte d'application neuf isole ``g`` (cache du compte courant) de la
-    requête /mcp englobante. ``app`` : à passer depuis un autre thread.
+    requête /api/mcp englobante. ``app`` et ``compte_id`` : à passer depuis un
+    autre thread (pas de contexte Flask).
     """
+    if compte_id is None:
+        compte_id = _compte_mcp()["id"]
     app = app or current_app._get_current_object()
     with app.app_context():
-        compte = _compte_mcp()
         client = app.test_client()
-        with client.session_transaction() as sess:
-            sess["compte_id"], sess["role"] = compte["id"], compte["role"]
-            sess["via_mcp"] = True  # journal d'audit : l'auteur est « mcp »
         # X-Cinetheque : l'appel vient du site lui-même (garde anti-CSRF).
-        resp = client.open(path, method=method, query_string=query or None,
-                           json=body, headers={"X-Cinetheque": "1"})
+        # X-Cinetheque-Interne : jeton du processus → identité du compte MCP,
+        # sans passer par la passerelle ; Mcp : auteur « mcp » au journal.
+        resp = client.open(path, method=method, query_string=query or None, json=body,
+                           headers={"X-Cinetheque": "1", auth.ENTETE_INTERNE: auth.INTERNE,
+                                    auth.ENTETE_COMPTE: str(compte_id), auth.ENTETE_MCP: "1"})
         with resp:  # referme aussi les fichiers servis (app.js, style.css…)
             if 300 <= resp.status_code < 400:
                 return resp.status_code, {"redirection": resp.headers.get("Location")}
             data = resp.get_json(silent=True)
             if data is None:
-                data = {"contenu": resp.get_data(as_text=True)[:500]}
+                brut = resp.get_data()
+                try:
+                    data = {"contenu": brut.decode("utf-8")[:500]}
+                except UnicodeDecodeError:  # image, icône… : juste le type et la taille
+                    data = {"contenu": f"{resp.mimetype or 'binaire'}, {len(brut)} octets"}
             return resp.status_code, data
 
 
@@ -145,6 +159,8 @@ def etat_du_site(_args):
 # testées que si TMDB répond : sinon elles sont « non testées », pas en échec.
 _PARCOURS = [
     ("GET", "/", None, False), ("GET", "/sw.js", None, False),
+    ("GET", "/sante", None, False), ("GET", "/manifest.webmanifest", None, False),
+    ("GET", "/apple-touch-icon.png", None, False), ("GET", "/icones/lavande-maskable-512.png", None, False),
     ("GET", "/static/js/commun.js", None, False), ("GET", "/static/js/fiche.js", None, False),
     ("GET", "/static/style.css", None, False), ("GET", "/static/fonts.css", None, False),
     ("GET", "/api/version", None, False), ("GET", "/api/settings", None, False),
@@ -153,7 +169,8 @@ _PARCOURS = [
     ("GET", "/api/lists", None, False), ("GET", "/api/lists/presets", None, False),
     ("GET", "/api/stats", None, False), ("GET", "/api/journal", None, False),
     ("GET", "/api/roulette", None, False), ("GET", "/api/comptes", None, False),
-    ("GET", "/api/cloudflare", None, False), ("GET", "/api/mcp", None, False),
+    ("GET", "/api/moi", None, False), ("GET", "/api/mcp-cle", None, False),
+    ("GET", "/.well-known/oauth-authorization-server", None, False),
     ("GET", "/api/to-add", None, True), ("GET", "/api/genres", None, True),
     ("GET", "/api/suggestions", None, True), ("GET", "/api/upcoming", None, True),
     ("GET", "/api/discover", None, True), ("GET", "/api/providers/all", None, True),
@@ -164,10 +181,10 @@ _PARCOURS = [
 BUDGET_VERIF = 20
 
 
-def _sonde(app, method, path, query):
+def _sonde(app, method, path, query, compte_id=None):
     t0 = time.perf_counter()
     try:
-        status, data = api(method, path, query, app=app)
+        status, data = api(method, path, query, app=app, compte_id=compte_id)
         erreur = data.get("error") if isinstance(data, dict) else None
         if 300 <= status < 400:
             erreur = f"redirection vers {data.get('redirection')}"
@@ -184,7 +201,7 @@ def verifier_site(_args):
     """Teste TMDB, puis ouvre chaque écran/API principal en parallèle."""
     app = current_app._get_current_object()
     cid = _compte_mcp()["id"]
-    tmdb = _sonde(app, "POST", "/api/settings/tmdb-test", None)
+    tmdb = _sonde(app, "POST", "/api/settings/tmdb-test", None, cid)
     parcours = list(_PARCOURS)
     for typ in ("film", "serie"):  # une fiche de chaque sorte
         row = db.q1("SELECT id FROM titres WHERE compte_id = ? AND type = ? "
@@ -207,7 +224,7 @@ def verifier_site(_args):
             if via_tmdb and not tmdb["ok"]:
                 ligne.update(ok=None, statut=None, erreur="non testé (TMDB injoignable)")
             else:
-                futures[pool.submit(_sonde, app, method, path, query)] = ligne
+                futures[pool.submit(_sonde, app, method, path, query, cid)] = ligne
         fini, _ = wait(futures, timeout=BUDGET_VERIF)
         for fut, ligne in futures.items():
             if fut in fini:
@@ -423,7 +440,7 @@ def appel_api(args):
     if endpoint is None:  # route inconnue : on n'exécute rien (aucune garde fiable)
         raise OutilErreur(f"Route inconnue : {method} {path}.")
     if endpoint in _ENDPOINTS_INTERDITS:
-        raise OutilErreur("La clé du connecteur se gère dans Paramètres, pas depuis Claude.")
+        raise OutilErreur("Le connecteur Claude se gère dans Réglages, pas depuis Claude.")
     sensible = method == "DELETE" or (method != "GET" and (
         endpoint in _ENDPOINTS_SENSIBLES or endpoint.split(".")[0] in _BLUEPRINTS_SENSIBLES))
     if sensible and not _confirme(args):
@@ -572,7 +589,7 @@ TOOLS = {
     "appel_api": (
         "Accès avancé à n'importe quelle route /api/* du site, pour tester une "
         "fonction précise. DELETE et écritures sensibles (reset, import, mise à "
-        "jour, réglages, réparation, comptes, mot de passe, Cloudflare) exigent "
+        "jour, réglages, réparation, comptes) exigent "
         "confirm=\"OUI\". Réponse tronquée au-delà de 50 000 caractères.",
         _schema({"methode": {"type": "string",
                              "enum": ["GET", "POST", "PATCH", "DELETE"]},

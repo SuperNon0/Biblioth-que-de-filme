@@ -12,3 +12,6 @@ posters/
 __pycache__/
 *.pyc
 .venv/
+.env
+.data/
+mcp-oauth.json

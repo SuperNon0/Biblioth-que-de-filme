@@ -2,10 +2,14 @@
 
 La config est lue depuis le fichier JSON pointé par la variable
 d'environnement ``PANEL_CONFIG`` (défaut ``/etc/cinetheque/config.json``).
-Elle contient les secrets (clé de session, hash du mot de passe admin, clé
-TMDB) et les chemins/ports. Elle n'est jamais committée.
+Elle contient la clé de session et les chemins/ports. Elle n'est jamais
+committée. Un fichier d'exemple (``config.example.json``) documente les champs.
 
-Un fichier d'exemple (``config.example.json``) documente les champs.
+Les secrets de la passerelle (``PASSERELLE_CLE``, ``SERVICE_JETONS``…) sont dans
+un fichier ``.env`` (``/etc/cinetheque/.env`` en production, voir
+``.env.example``), lu au démarrage par ``charger_env()``. Les réglages du site
+(clé TMDB, langue, pays, fuseau, notifications…) se changent dans la page
+Réglages : ce qui y est enregistré passe avant le ``.env`` et le config.json.
 """
 import json
 import os
@@ -16,7 +20,6 @@ DEFAULTS = {
     "panel_port": 8080,
     "data_dir": "/opt/cinetheque/data",
     "db_file": "/opt/cinetheque/data/library.db",
-    "users_file": "/opt/cinetheque/data/users.json",
     "posters_dir": "/opt/cinetheque/data/posters",
     "source_dir": "/opt/cinetheque-src",
     "panel_service_name": "cinetheque-panel",
@@ -24,18 +27,12 @@ DEFAULTS = {
     "tmdb_language": "fr-FR",
     "tmdb_region": "FR",
     "timezone": "Europe/Paris",      # fuseau du « jour » (épisodes diffusés, alertes)
-    "cf_access_email": "",
-    # --- Fondation multi-comptes (auth v2, socle « site-base ») ---------------
-    "superadmin_email": "",          # e-mail Google du super-admin de base
-    "cf_team_domain": "",            # <team>.cloudflareaccess.com (nom seul)
-    "cf_aud": "",                    # AUD tag de l'application Access
-    "cf_verify_jwt": True,           # vérifier le JWT Cloudflare (prod)
-    "allow_local_login": True,       # login local par mot de passe (LAN)
+    # --- Comptes (passerelle Authentik) -----------------------------------------
+    "superadmin_email": "",          # installation neuve : e-mail du premier super-admin
     # Permissions par site — preset « perso » (données cloisonnées). Niveaux :
-    # "off" | "membre" | "super_admin". Voir docs/authentification-v2.md.
-    "cap_account_management": "off",       # site perso : e-mail CF → compte auto actif
+    # "off" | "membre" | "super_admin". Modifiables dans Réglages → Accès.
+    "cap_account_management": "off",       # site perso : e-mail inconnu → compte auto actif
     "cap_profiles": "super_admin",         # « voir en tant que » (impersonation)
-    "cap_admin_password": "super_admin",   # changer le mot de passe admin
     "cap_site_update": "super_admin",      # bouton « Mettre à jour le site »
 }
 
@@ -43,19 +40,44 @@ DEFAULTS = {
 # shell), pratiques sans toucher au config.json. clé_config -> VAR_ENV.
 _ENV_OVERRIDES = {
     "superadmin_email": "SUPERADMIN_EMAIL",
-    "cf_team_domain": "CF_ACCESS_TEAM_DOMAIN",
-    "cf_aud": "CF_ACCESS_AUD",
-    "cf_verify_jwt": "CF_VERIFY_JWT",
-    "allow_local_login": "ALLOW_LOCAL_LOGIN",
     "cap_account_management": "CAP_ACCOUNT_MANAGEMENT",
     "cap_profiles": "CAP_PROFILES",
-    "cap_admin_password": "CAP_ADMIN_PASSWORD",
     "cap_site_update": "CAP_SITE_UPDATE",
 }
 
 
-def _as_bool(value):
-    return str(value).strip().lower() in ("1", "true", "yes", "on")
+def charger_env():
+    """Lit le fichier .env (``KEY=valeur`` par ligne) dans ``os.environ``.
+
+    Ordre : ``$CINETHEQUE_ENV``, puis ``/etc/cinetheque/.env``, puis ``.env`` à la
+    racine du dépôt (développement). Une variable déjà présente dans
+    l'environnement n'est pas remplacée. Pour une clé écrite deux fois, la
+    dernière ligne gagne (un « PASSERELLE_CLE= » collé deux fois sur la même
+    ligne est réparé par passerelle_auth.py). Renvoie le chemin lu, ou None.
+    """
+    candidats = [os.environ.get("CINETHEQUE_ENV"), "/etc/cinetheque/.env",
+                 str(Path(__file__).resolve().parent.parent / ".env")]
+    for chemin in filter(None, candidats):
+        try:
+            lignes = Path(chemin).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        lu = {}
+        for ligne in lignes:
+            ligne = ligne.strip()
+            if not ligne or ligne.startswith("#") or "=" not in ligne:
+                continue
+            cle, _, valeur = ligne.partition("=")
+            cle = cle.strip().removeprefix("export ").strip()
+            valeur = valeur.strip()
+            if len(valeur) >= 2 and valeur[0] == valeur[-1] and valeur[0] in "\"'":
+                valeur = valeur[1:-1]
+            if cle:
+                lu[cle] = valeur
+        for cle, valeur in lu.items():
+            os.environ.setdefault(cle, valeur)
+        return chemin
+    return None
 
 
 class Config(dict):
@@ -78,7 +100,7 @@ def load():
         # Mode dev sans config déployée : on tourne avec les valeurs par défaut
         # et une clé de session éphémère. Suffisant pour lancer en local.
         data.setdefault("secret_key", os.urandom(24).hex())
-        for key in ("db_file", "users_file", "posters_dir", "data_dir"):
+        for key in ("db_file", "posters_dir", "data_dir"):
             data[key] = str(Path("./.data") / Path(data[key]).name) \
                 if key != "posters_dir" else "./.data/posters"
     if "secret_key" not in data:
@@ -87,7 +109,8 @@ def load():
     for key, env in _ENV_OVERRIDES.items():
         if env in os.environ:
             data[key] = os.environ[env]
-    # Coercition des booléens (JSON booléen, ou "true"/"1" venus de l'env).
-    for key in ("cf_verify_jwt", "allow_local_login"):
-        data[key] = _as_bool(data.get(key, DEFAULTS[key]))
+    # Compteur « Déconnecter Claude » du MCP : dans le dossier de données
+    # (sauvegardé), pas dans le code remplacé à chaque mise à jour.
+    os.environ.setdefault("PASSERELLE_MCP_FICHIER",
+                          str(Path(data["data_dir"]) / "mcp-oauth.json"))
     return Config(data)

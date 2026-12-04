@@ -1,4 +1,6 @@
-"""Gestion des comptes / profils + impersonation + mot de passe (auth v2 §5/§6).
+"""Gestion des comptes / profils + impersonation (« voir en tant que »).
+
+La connexion est faite par la passerelle Authentik : plus de mot de passe ici. Les comptes restent ceux du site, retrouvés par e-mail.
 
 Sur un site « perso » (account_management=off), l'écran est un écran **Profils**
 (voir + « se mettre à leur place »). Sur un site « géré » (hub), c'est la
@@ -21,7 +23,7 @@ def _fmt(ts):
 
 def _row_to_view(r):
     return {"id": r["id"], "email": r["email"], "role": r["role"], "etat": r["etat"],
-            "local": bool(r["mdp_hash"]), "cree": _fmt(r["cree"]),
+            "cree": _fmt(r["cree"]),
             "derniere_cnx": _fmt(r["derniere_cnx"])}
 
 
@@ -135,7 +137,7 @@ def supprimer(compte_id):
 # ── API : rôle (super-admin) — réservé au compte de base ─────────────────────
 @bp.post("/api/comptes/<int:compte_id>/role")
 def changer_role(compte_id):
-    if not auth.is_base_admin() or session.get("impersonator_id"):
+    if not auth.is_base_admin() or auth.impersonation_active():
         return jsonify(error="Réservé au compte administrateur de base."), 403
     role = (request.get_json(silent=True) or {}).get("role")
     if role not in ("membre", "super_admin"):
@@ -154,14 +156,14 @@ def changer_role(compte_id):
 @bp.post("/api/comptes/<int:compte_id>/impersonate")
 @require_capability("profiles")
 def impersonate(compte_id):
-    if session.get("impersonator_id"):
+    if auth.impersonation_active():
         return jsonify(error="Impersonation déjà active."), 400
     cible = auth.get_compte(compte_id)
     if not cible or cible["etat"] != "actif":
         return jsonify(error="Compte cible invalide."), 400
     if cible["role"] == "super_admin":
         return jsonify(error="On n'impersonne pas un super-admin."), 400
-    session["impersonator_id"] = session["compte_id"]
+    session["impersonator_id"] = auth.compte_reel()["id"]
     session["compte_id"] = cible["id"]
     db.audit("impersonate_start", acteur=_acteur(), cible=cible["email"])
     return jsonify(ok=True)
@@ -169,65 +171,13 @@ def impersonate(compte_id):
 
 @bp.post("/api/impersonate/stop")
 def impersonate_stop():
-    imp = session.get("impersonator_id")
-    if not imp:
+    if not session.get("impersonator_id"):
         return jsonify(error="Aucune impersonation active."), 400
     cible = auth.get_compte(session.get("compte_id"))
-    session["compte_id"] = imp
     session.pop("impersonator_id", None)
+    session.pop("compte_id", None)
     db.audit("impersonate_stop", acteur=_acteur(), cible=cible["email"] if cible else None)
     return jsonify(ok=True)
-
-
-# ── API : mot de passe administrateur ────────────────────────────────────────
-@bp.post("/api/admin/password")
-@require_capability("admin_password")
-def changer_mdp():
-    if session.get("impersonator_id"):
-        return jsonify(error="Impossible pendant une impersonation."), 400
-    data = request.get_json(silent=True) or {}
-    if not auth.do_login_check(data.get("actuel", "")):
-        return jsonify(error="Mot de passe actuel incorrect."), 400
-    try:
-        auth.set_password(data.get("nouveau", ""))
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-    db.audit("changer_mdp", acteur=_acteur())
-    return jsonify(ok=True)
-
-
-# ── Cloudflare : configuration éditable + diagnostic ─────────────────────────
-@bp.get("/api/cloudflare")
-@auth.super_admin_required
-def cf_get():
-    return jsonify(auth.cf_config())
-
-
-@bp.post("/api/cloudflare")
-@auth.super_admin_required
-def cf_set():
-    data = request.get_json(silent=True) or {}
-    if "team" in data:
-        team = auth.normalize_team(data.get("team"))
-        # Le nom d'équipe sert à construire l'URL des clés publiques et l'`iss`
-        # attendu : un texte libre (« evil.tld/x? ») ferait accepter d'autres clés.
-        if team and not auth.TEAM_RE.fullmatch(team):
-            return jsonify(error="Nom d'équipe Cloudflare invalide (lettres, chiffres, tirets)."), 400
-        db.set_setting("cf_team", team)
-    if "aud" in data:
-        db.set_setting("cf_aud", (data.get("aud") or "").strip())
-    if "verify" in data:
-        db.set_setting("cf_verify", "1" if data.get("verify") else "0")
-    auth._jwk_clients.clear()  # la config a changé : on vide le cache JWK
-    db.audit("cf_config", acteur=_acteur())
-    return jsonify(ok=True, **auth.cf_config())
-
-
-@bp.get("/api/diagnostic")
-@auth.super_admin_required
-def diagnostic():
-    """Diagnostic Cloudflare pour Paramètres → Diagnostic (OK ✓ / échec ✗)."""
-    return jsonify(auth.cf_diagnostic())
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

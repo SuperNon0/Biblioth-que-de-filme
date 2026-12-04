@@ -56,17 +56,26 @@ PY
         exit 1
     fi
 
-    # Dépendances (apt) : PyJWT + cryptography (JWT Cloudflare), waitress
-    # (serveur web). Best-effort : sans waitress, le site garde le serveur de
-    # Flask ; on ne bloque pas la mise à jour si apt échoue.
+    # Dépendances (apt) : waitress (serveur web). Best-effort : sans waitress,
+    # le site garde le serveur de Flask ; on ne bloque pas la mise à jour si apt
+    # échoue. (PyJWT n'est plus nécessaire.)
     local manquants=()
-    python3 -c "import jwt" 2>/dev/null || manquants+=(python3-jwt python3-cryptography)
     python3 -c "import waitress" 2>/dev/null || manquants+=(python3-waitress)
     if (( ${#manquants[@]} )); then
         echo "[update] Installation des dépendances manquantes (${manquants[*]})…"
         { timeout 90 apt-get update -qq && DEBIAN_FRONTEND=noninteractive \
             timeout 90 apt-get install -y -qq "${manquants[@]}"; } >/dev/null 2>&1 || \
             echo "[update] ⚠ Installation apt impossible — installe ${manquants[*]} à la main." >&2
+    fi
+
+    # Fichier .env de la passerelle (PASSERELLE_CLE…) : créé une fois depuis le
+    # modèle s'il manque, jamais écrasé. Sans PASSERELLE_CLE, personne n'est
+    # reconnu : la clé se copie depuis le hub (« Brancher un projet »).
+    local ENV_FILE="${ENV_FILE:-/etc/cinetheque/.env}"
+    if [[ ! -f "$ENV_FILE" && -f "$SOURCE_DIR/.env.example" ]]; then
+        echo "[update] Création de $ENV_FILE (à compléter : PASSERELLE_CLE)…"
+        install -m 640 -o root -g cinetheque "$SOURCE_DIR/.env.example" "$ENV_FILE" 2>/dev/null || \
+            cp "$SOURCE_DIR/.env.example" "$ENV_FILE"
     fi
 
     echo "[update] Copie des fichiers…"

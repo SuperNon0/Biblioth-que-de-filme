@@ -1,31 +1,34 @@
-"""Serveur MCP de cinéthèque : permet à Claude de tester et piloter le site.
+"""Serveur MCP de cinéthèque (connecteur « Cin ») : Claude teste et pilote le site.
 
 Protocole : MCP « Streamable HTTP » en mode **sans état** (une requête JSON-RPC
-→ une réponse JSON, pas de flux SSE). Suffisant pour des outils, et sans
-connexion longue à garder ouverte. Voir docs/mcp.md.
+→ une réponse JSON, pas de flux SSE). Voir docs/mcp.md.
 
-Authentification : une **clé API MCP dédiée**, distincte du mot de passe du
-site et de la clé TMDB. Elle se génère dans Paramètres → Connecteur Claude
-(super-admin) et n'est affichée qu'une fois. Seule son empreinte SHA-256 est
-gardée en base (``app_settings.mcp_cle_hash``) : rien de secret dans le dépôt
-ni en clair sur le disque. La clé se présente **dans un en-tête** (méthode
-recommandée, la clé n'apparaît ni dans l'URL ni dans les journaux) :
-  - ``Authorization: Bearer <clé>`` ;
-  - ou ``X-API-Key: <clé>``.
-En dernier recours, ``/mcp/<clé>`` reste accepté pour un client sans en-têtes.
+Adresse : **``/api/mcp``**, derrière le guichet OAuth du kit de la passerelle
+(``passerelle_auth.brancher_mcp`` + ``@mcp_requis``, voir docs/mcp-oauth.md du
+dépôt SuperNon0/site). Dans Claude : « Se connecter », connexion Authentik,
+« Autoriser ». Claude agit alors au nom du compte qui a autorisé (retrouvé par
+e-mail), avec ses droits. Une machine peut aussi appeler ``/api/mcp`` avec un
+jeton de ``SERVICE_JETONS`` : elle agit au nom du super-admin de base.
+
+Ancienne adresse ``/mcp`` (clé API dédiée dans un en-tête) : gardée en service
+le temps de reconnecter Claude sur ``/api/mcp``, puis à retirer (voir
+docs/mcp.md, « Retirer l'ancienne adresse »). Sa clé se gère toujours dans
+Réglages → Connecteur Claude ; seule son empreinte SHA-256 est en base.
 
 Les outils eux-mêmes sont dans ``services/mcp_tools.py``.
 """
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, g, jsonify, request
 
 import auth
 import db
+import passerelle_auth as pa
 from routes.settings import numero_version
 from services import mcp_tools
 
@@ -162,13 +165,8 @@ def _traiter_sur(msg):
         return _erreur(rid, -32603, "Erreur interne du serveur MCP.")
 
 
-@bp.route("/mcp", methods=["GET", "POST", "DELETE"], defaults={"cle_url": None},
-          strict_slashes=False)
-@bp.route("/mcp/<cle_url>", methods=["GET", "POST", "DELETE"])
-def endpoint(cle_url):
-    if not _cle_valide(_cle_presentee(cle_url)):
-        time.sleep(0.5)  # freine les essais de clé à l'aveugle
-        return jsonify(error="Clé API MCP invalide ou absente."), 401
+def _repondre():
+    """Corps commun aux deux adresses : un message ou un lot JSON-RPC."""
     if request.method != "POST":
         # Mode sans état : ni flux SSE (GET) ni session à fermer (DELETE).
         return Response(status=405, headers={"Allow": "POST"})
@@ -184,17 +182,53 @@ def endpoint(cle_url):
     return jsonify(reponse) if reponse is not None else Response(status=202)
 
 
-# ── Gestion de la clé depuis Paramètres (super-admin) ────────────────────────
-@bp.get("/api/mcp")
+@bp.route("/api/mcp", methods=["GET", "POST", "DELETE", "OPTIONS"])
+@pa.mcp_requis
+def endpoint_oauth():
+    """Adresse du connecteur : jeton OAuth du guichet (Claude) ou jeton de machine."""
+    u = pa.utilisateur()  # la personne qui a cliqué « Autoriser » (None : une machine)
+    if u is not None:
+        compte = auth.compte_par_email(u.email, admin_passerelle=u.admin)
+        if compte is None or compte["etat"] != "actif":
+            return jsonify(error="Ce compte n'a pas accès à cinéthèque."), 403
+    else:
+        compte = auth.base_admin_row()
+        if compte is None:
+            return jsonify(error="Aucun compte super-admin : le site n'est pas initialisé."), 503
+    g.mcp_compte_id = compte["id"]
+    g.mcp_qui = u.email if u else f"machine:{pa.machine()}"
+    return _repondre()
+
+
+@bp.route("/mcp", methods=["GET", "POST", "DELETE"], defaults={"cle_url": None},
+          strict_slashes=False)
+@bp.route("/mcp/<cle_url>", methods=["GET", "POST", "DELETE"])
+def endpoint(cle_url):
+    """ANCIENNE adresse (clé API dédiée) : gardée jusqu'à la reconnexion de Claude."""
+    if not _cle_valide(_cle_presentee(cle_url)):
+        time.sleep(0.5)  # freine les essais de clé à l'aveugle
+        return jsonify(error="Clé API MCP invalide ou absente."), 401
+    compte = auth.base_admin_row()
+    if compte is None:
+        return jsonify(error="Aucun compte super-admin : le site n'est pas initialisé."), 503
+    g.mcp_compte_id = compte["id"]
+    g.mcp_qui = "ancienne clé"
+    return _repondre()
+
+
+# ── Ancienne clé, gérée depuis Réglages (super-admin) ────────────────────────
+@bp.get("/api/mcp-cle")
 @auth.super_admin_required
 def statut():
     cree = db.get_setting("mcp_cle_cree")
     return jsonify(active=bool(db.get_setting("mcp_cle_hash")),
                    cree=time.strftime("%d/%m/%Y %H:%M", time.localtime(int(cree)))
-                   if cree else None)
+                   if cree else None,
+                   generation=pa.generation(),
+                   pour=os.environ.get("PASSERELLE_MCP_POUR", "admins") or "admins")
 
 
-@bp.post("/api/mcp/cle")
+@bp.post("/api/mcp-cle")
 @auth.super_admin_required
 def generer_cle():
     """Crée (ou remplace) la clé : l'ancienne cesse aussitôt de fonctionner."""
@@ -205,7 +239,7 @@ def generer_cle():
     return jsonify(ok=True, cle=cle)
 
 
-@bp.delete("/api/mcp/cle")
+@bp.delete("/api/mcp-cle")
 @auth.super_admin_required
 def revoquer_cle():
     db.run("DELETE FROM app_settings WHERE cle IN ('mcp_cle_hash', 'mcp_cle_cree')")

@@ -10,7 +10,18 @@
 
 BULLES.botpanel = { t: "Adresse de botpanel", d: "L'adresse de ton botpanel sur le réseau local, avec le port (ex. http://192.168.1.20:8080). cinéthèque l'appelle pour publier sur Discord." };
 BULLES.region = { t: "Pays des plateformes", d: "Le code du pays en 2 lettres (FR, BE, CA…) : les plateformes de streaming et les dates de sortie suivent ce pays." };
-BULLES["cf-team"] = { t: "Équipe Cloudflare", d: "Le nom de ton équipe Zero Trust : ce qui précède « .cloudflareaccess.com » dans l'adresse de connexion (ex. super-nono)." };
+BULLES.langue = { t: "Langue des fiches", d: "La langue des résumés, titres et fiches venus de TMDB, écrite comme fr-FR (français) ou en-US (anglais)." };
+BULLES.fuseau = { t: "Fuseau horaire", d: "Sert à savoir quel jour on est : un épisode est « diffusé » et une alerte part à minuit dans ce fuseau (ex. Europe/Paris)." };
+
+/* Installation de l'appli : Chrome et Edge proposent « Installer » par cet
+   évènement ; on le garde pour le bouton de Paramètres → Sur le téléphone. */
+let _invitationInstall = null;
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  _invitationInstall = e;
+  MAJ_REG.installer?.();
+});
+addEventListener("appinstalled", () => { _invitationInstall = null; MAJ_REG.installer?.(); });
 
 const Reg = { panneau: null, couche: null, reglages: null, charges: new Set(), _rangees: null };
 const PANNEAUX = $$("#reg-det .reg-panneau[data-reg]").map((p) => p.dataset.reg);
@@ -165,21 +176,30 @@ const INIT_REG = {
     });
   },
 
-  motdepasse() {
-    $("#reg-mdp-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      const actuel = $("#reg-mdp-actuel").value, nouveau = $("#reg-mdp-nouveau").value;
-      if (nouveau.length < 8) { statutReg("reg-mdp-statut", "8 caractères minimum.", "err"); return; }
-      await occupe(f.querySelector("[type=submit]"), async () => {
-        try {
-          await api("/api/admin/password", { method: "POST", body: { actuel, nouveau } });
-          f.reset();
-          statutReg("reg-mdp-statut", "Mot de passe changé ✓", "ok");
-          toast("Mot de passe changé");
-        } catch (err) { statutReg("reg-mdp-statut", err.message, "err"); }
-      });
+  compte() {},
+
+  installer() {
+    MAJ_REG.installer();
+    $("#reg-pwa-installer")?.addEventListener("click", async () => {
+      if (!_invitationInstall) return;
+      const inv = _invitationInstall;
+      _invitationInstall = null;
+      inv.prompt();
+      try {
+        const { outcome } = await inv.userChoice;
+        if (outcome === "accepted") toast("cinéthèque est installée");
+      } catch (_) { /* fenêtre fermée */ }
+      MAJ_REG.installer();
     });
+  },
+
+  async acces() {
+    try { await chargerReglages(); } catch (e) { toastErr(e); return; }
+    MAJ_REG.acces();
+    $$("#reg-det [data-cap]").forEach((sel) => sel.addEventListener("change", async () => {
+      try { await enregistrerReglages({ [sel.dataset.cap]: sel.value }); }
+      catch (err) { toastErr(err); MAJ_REG.acces(); }
+    }));
   },
 
   async plateformes() {
@@ -316,10 +336,12 @@ const INIT_REG = {
     $("#reg-tmdb-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const cle = $("#reg-tmdb-cle").value.trim(), region = $("#reg-region").value.trim().toUpperCase();
+      const langue = $("#reg-langue").value.trim(), fuseau = $("#reg-fuseau").value.trim();
       if (region && !/^[A-Z]{2}$/.test(region)) { statutReg("reg-tmdb-statut", "Le pays s'écrit en 2 lettres (ex. FR).", "err"); return; }
+      if (langue && !/^[a-z]{2}(-[A-Z]{2})?$/.test(langue)) { statutReg("reg-tmdb-statut", "La langue s'écrit comme fr-FR ou en-US.", "err"); return; }
       await occupe(e.target.querySelector("[type=submit]"), async () => {
         try {
-          const patch = { tmdb_region: region || "FR" };
+          const patch = { tmdb_region: region || "FR", tmdb_language: langue || "fr-FR", timezone: fuseau || "Europe/Paris" };
           if (cle) patch.tmdb_api_key = cle;
           await enregistrerReglages(patch, { message: "" });
           $("#reg-tmdb-cle").value = "";
@@ -337,53 +359,29 @@ const INIT_REG = {
     }));
   },
 
-  async cloudflare() {
-    try {
-      const [c] = await Promise.all([api("/api/cloudflare"), chargerReglages()]);
-      $("#reg-cf-team").value = c.team || "";
-      $("#reg-cf-aud").value = c.aud || "";
-      $("#reg-cf-verify").checked = !!c.verify;
-      $("#reg-cf-sso").checked = !!Reg.reglages.cf_sso_enabled;
-    } catch (e) { toastErr(e); }
-    $("#reg-cf-sso")?.addEventListener("change", async (e) => {
-      const on = e.target.checked;
-      try { await enregistrerReglages({ cf_sso_enabled: on }, { message: on ? "Connexion automatique activée" : "Connexion automatique coupée" }); }
-      catch (err) { e.target.checked = !on; toastErr(err); }
-    });
-    $("#reg-cf-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      await occupe(e.target.querySelector("[type=submit]"), async () => {
-        try {
-          const c = await api("/api/cloudflare", { method: "POST", body: {
-            team: $("#reg-cf-team").value, aud: $("#reg-cf-aud").value, verify: $("#reg-cf-verify").checked } });
-          $("#reg-cf-team").value = c.team || "";
-          toast("Cloudflare enregistré");
-        } catch (err) { toastErr(err); }
-      });
-    });
-    $("#reg-cf-diag")?.addEventListener("click", (e) => occupe(e.currentTarget, async () => {
-      const out = $("#reg-cf-sortie");
-      out.hidden = false;
-      out.textContent = "Diagnostic…";
-      try {
-        const d = await api("/api/diagnostic");
-        out.textContent = `Équipe : ${d.team || "—"}\nAUD : ${d.aud || "—"}\nVérification du jeton : ${d.verify ? "activée" : "désactivée"}\n`
-          + `E-mail reçu de Cloudflare : ${d.header_email || "—"}\nJeton reçu : ${d.has_token ? "oui" : "non"}\n`
-          + `Jeton : ${d.jwt_status}${d.jwt_email ? ` (${d.jwt_email})` : ""}${d.jwt_error ? `\nDétail : ${d.jwt_error}` : ""}`;
-      } catch (err) { out.textContent = err.message; }
-    }));
-  },
-
   async mcp() {
     await MAJ_REG.mcp();
-    $("#reg-mcp-gen")?.addEventListener("click", async (e) => {
+    $("[data-copier-mcp]")?.addEventListener("click", (e) => copier($("#reg-mcp-adresse").textContent.trim(), e.currentTarget));
+    $("#reg-mcp-deco")?.addEventListener("click", async (e) => {
       const b = e.currentTarget;
-      const ok = await confirmer("Générer une nouvelle clé pour Claude ?", { ok: "Générer",
-        detail: "Si une clé existe déjà, elle cesse aussitôt de fonctionner : il faudra mettre la nouvelle dans le connecteur." });
+      const ok = await confirmer("Déconnecter Claude partout sur cinéthèque ?", { ok: "Déconnecter", danger: true,
+        detail: "Tous les connecteurs Claude déjà autorisés cessent de marcher. Il faudra refaire « Se connecter » dans Claude." });
       if (!ok) return;
       await occupe(b, async () => {
         try {
-          const { cle } = await api("/api/mcp/cle", { method: "POST" });
+          await api("/api/mcp/oauth/deconnecter", { method: "POST" });
+          statutReg("reg-mcp-deco-statut", "Claude est déconnecté ✓", "ok");
+        } catch (err) { statutReg("reg-mcp-deco-statut", err.message, "err"); }
+      });
+    });
+    $("#reg-mcp-gen")?.addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      const ok = await confirmer("Générer une nouvelle clé pour l'ancienne adresse ?", { ok: "Générer",
+        detail: "Seulement utile en attendant de reconnecter Claude sur la nouvelle adresse. Si une clé existe déjà, elle cesse aussitôt de fonctionner." });
+      if (!ok) return;
+      await occupe(b, async () => {
+        try {
+          const { cle } = await api("/api/mcp-cle", { method: "POST" });
           afficherCleMcp(cle);
           await MAJ_REG.mcp();
         } catch (err) { toastErr(err); }
@@ -391,14 +389,14 @@ const INIT_REG = {
     });
     $("#reg-mcp-revoquer")?.addEventListener("click", async (e) => {
       const b = e.currentTarget;
-      const ok = await confirmer("Révoquer la clé ?", { ok: "Révoquer", danger: true, detail: "Claude n'aura plus accès au site tant qu'une nouvelle clé n'est pas générée." });
+      const ok = await confirmer("Révoquer l'ancienne clé ?", { ok: "Révoquer", danger: true, detail: "L'ancienne adresse /mcp cesse de marcher. Fais-le une fois Claude reconnecté sur la nouvelle adresse." });
       if (!ok) return;
       await occupe(b, async () => {
         try {
-          await api("/api/mcp/cle", { method: "DELETE" });
+          await api("/api/mcp-cle", { method: "DELETE" });
           $("#reg-mcp-cle").hidden = true;
           $("#reg-mcp-cle").innerHTML = "";
-          toast("Clé révoquée");
+          toast("Ancienne clé révoquée");
           await MAJ_REG.mcp();
         } catch (err) { toastErr(err); }
       });
@@ -435,7 +433,7 @@ const INIT_REG = {
 /* --------------------------------------------- mises à jour des panneaux */
 MAJ_REG.apparence = () => {
   const ap = $("#reg-icone-apercu");
-  if (ap) ap.src = `/static/icones/${PREFS.accent}-180.png`;
+  if (ap) ap.src = `/apple-touch-icon-${PREFS.accent}.png`;
   const deja = $("#reg-icone-deja");
   if (deja) deja.hidden = !(navigator.standalone || matchMedia("(display-mode: standalone)").matches);
   $$("#reg-accents [data-v]").forEach((b) => {
@@ -492,17 +490,41 @@ MAJ_REG.tmdb = () => {
   const s = Reg.reglages || {};
   const cle = $("#reg-tmdb-cle");
   if (cle) cle.placeholder = s.tmdb_configuree ? "Clé enregistrée · laisse vide pour la garder" : "Colle ta clé API (v3)";
-  const reg = $("#reg-region");
-  if (reg && document.activeElement !== reg) reg.value = s.tmdb_region || "FR";
+  for (const [id, nom, def] of [["#reg-region", "tmdb_region", "FR"], ["#reg-langue", "tmdb_language", "fr-FR"], ["#reg-fuseau", "timezone", "Europe/Paris"]]) {
+    const el = $(id);
+    if (el && document.activeElement !== el) el.value = s[nom] || def;
+  }
+};
+MAJ_REG.installer = () => {
+  const etat = $("#reg-pwa-etat"), bouton = $("#reg-pwa-installer");
+  if (!etat || !bouton) return;
+  const installee = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+  bouton.hidden = !_invitationInstall || installee;
+  etat.textContent = installee ? "Tu utilises déjà cinéthèque comme une appli, depuis ton écran d'accueil."
+    : _invitationInstall ? "Ton navigateur propose d'installer cinéthèque : touche « Installer »."
+    : "Suis les étapes de ton appareil ci-dessous.";
+  const ap = $("#reg-pwa-apercu");
+  if (ap) ap.src = `/apple-touch-icon-${PREFS.accent}.png`;
+};
+MAJ_REG.acces = () => {
+  const s = Reg.reglages || {};
+  const defauts = { cap_account_management: "off", cap_profiles: "super_admin", cap_site_update: "super_admin" };
+  $$("#reg-det [data-cap]").forEach((sel) => { sel.value = s[sel.dataset.cap] || defauts[sel.dataset.cap]; });
 };
 MAJ_REG.mcp = async () => {
+  const adr = $("#reg-mcp-adresse");
+  if (adr && !/^https?:/.test(adr.textContent.trim())) adr.textContent = `${location.origin}/api/mcp`;
   try {
-    const m = await api("/api/mcp");
-    $("#reg-mcp-statut").textContent = m.active ? `active · clé créée le ${m.cree}` : "désactivé (aucune clé)";
+    const m = await api("/api/mcp-cle");
+    $("#reg-mcp-statut").textContent = m.active ? `active · clé créée le ${m.cree}` : "aucune clé (ancienne adresse coupée)";
     $("#reg-mcp-revoquer").hidden = !m.active;
     $("#reg-mcp-gen").innerHTML = `${ic("key", "s18")}${m.active ? "Générer une nouvelle clé" : "Générer une clé"}`;
+    const pour = $("#reg-mcp-pour");
+    if (pour) pour.textContent = m.pour === "tous" ? "Toute personne qui a accès au site peut brancher Claude sur son compte."
+      : m.pour === "admins" ? "Seuls les administrateurs de la passerelle (groupe « authentik Admins ») peuvent brancher Claude."
+      : `Seul le groupe Authentik « ${m.pour} » peut brancher Claude.`;
     const etat = $("#reg-mcp-etat");
-    if (etat) etat.textContent = m.active ? "Actif · Claude peut piloter le site" : "Avancé · piloter le site avec Claude";
+    if (etat) etat.textContent = "Connexion par la passerelle · /api/mcp";
   } catch (_) { $("#reg-mcp-statut").textContent = "inconnu"; }
 };
 
@@ -511,7 +533,7 @@ function afficherCleMcp(cle) {
   const box = $("#reg-mcp-cle");
   const ligne = (lbl, val) => `<div class="lbl-mono" style="margin-top:12px">${esc(lbl)}</div>
     <div class="copie"><code>${esc(val)}</code><button type="button" class="btn xs" data-copier>${ic("copy", "s16")}Copier</button></div>`;
-  box.innerHTML = `<div class="bandeau-c">${ic("alert", "s18")}<span>Copie ces valeurs maintenant : la clé ne sera plus affichée.</span></div>
+  box.innerHTML = `<div class="bandeau-c">${ic("alert", "s18")}<span>Copie ces valeurs maintenant : la clé ne sera plus affichée. Elle ne sert qu'à l'ancienne adresse.</span></div>
     ${ligne("Adresse du serveur", `${location.origin}/mcp`)}
     ${ligne("En-tête", "Authorization")}
     ${ligne("Valeur de l'en-tête", `Bearer ${cle}`)}

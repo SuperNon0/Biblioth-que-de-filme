@@ -3,8 +3,10 @@
 
 Outil de développement (nécessite Pillow : apt install python3-pil) :
     python3 scripts/generer-icones.py
-Produit panel/static/icones/<accent>-<taille>.png (180, 192, 512) et
+Produit panel/static/icones/<accent>-<taille>.png (180, 192, 512),
+<accent>-maskable-512.png (Android : dessin dans le cercle central de 80 %) et
 réécrit les icônes historiques (apple-touch-icon.png, icon-*.png) en « or ».
+Le site les sert sans connexion sur /icones/… et /apple-touch-icon-….png.
 Le serveur n'en a pas besoin : les PNG produits sont committés.
 
 Dessin « plein cadre » : le clap occupe toute l'icône (fond = accent), sans
@@ -72,6 +74,29 @@ def dessiner(accent, haut, encre, taille):
     return img.resize((taille, taille), Image.LANCZOS)
 
 
+def maskable(accent, haut, encre, taille=512, part=0.62):
+    """Icône « maskable » : fond plein à l'accent, dessin réduit au centre.
+
+    Android découpe l'icône (cercle, goutte…) : tout le dessin doit tenir dans
+    le cercle central de 80 %. Le dessin, à coins arrondis, occupe ``part`` du
+    côté : son coin le plus éloigné reste à 38 % du centre (< 40 %)."""
+    from PIL import Image, ImageDraw
+    fond = Image.new("RGB", (taille, taille))
+    a, h = _hex(accent), _hex(haut)
+    d = ImageDraw.Draw(fond)
+    for y in range(taille):  # même dégradé que le dessin, sans le clap
+        t = y / (taille - 1)
+        d.line([(0, y), (taille, y)], fill=tuple(round(h[i] + (a[i] - h[i]) * t) for i in range(3)))
+    cote = round(taille * part)
+    dessin = dessiner(accent, haut, encre, cote)
+    masque = Image.new("L", (cote * 4, cote * 4), 0)
+    ImageDraw.Draw(masque).rounded_rectangle([0, 0, cote * 4 - 1, cote * 4 - 1], radius=round(cote * 4 * 0.22), fill=255)
+    masque = masque.resize((cote, cote), Image.LANCZOS)
+    pos = (taille - cote) // 2
+    fond.paste(dessin, (pos, pos), masque)
+    return fond
+
+
 def main():
     racine = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "panel", "static")
     dossier = os.path.join(racine, "icones")
@@ -81,10 +106,11 @@ def main():
             fh.write(svg(acc, haut, encre) + "\n")
         for t in TAILLES:
             dessiner(acc, haut, encre, t).save(os.path.join(dossier, f"{nom}-{t}.png"), optimize=True)
+        maskable(acc, haut, encre).save(os.path.join(dossier, f"{nom}-maskable-512.png"), optimize=True)
     # Icônes historiques (liens externes, Discord…) : version « or ».
-    for t, f in ((180, "apple-touch-icon.png"), (192, "icon-192.png"),
-                 (512, "icon-512.png"), (512, "icon-maskable-512.png")):
+    for t, f in ((180, "apple-touch-icon.png"), (192, "icon-192.png"), (512, "icon-512.png")):
         dessiner(*ACCENTS["or"], t).save(os.path.join(racine, f), optimize=True)
+    maskable(*ACCENTS["or"]).save(os.path.join(racine, "icon-maskable-512.png"), optimize=True)
     print("Icônes générées dans", os.path.normpath(dossier))
 
 

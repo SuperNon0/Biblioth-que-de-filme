@@ -17,7 +17,17 @@
   <meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)">
   {%- endif %}
   <meta name="color-scheme" content="dark light">
-  <link rel="icon" id="lien-favicon" href="{{ asset('icones/' ~ prefs.accent ~ '.svg') }}" type="image/svg+xml">
+  {#- Appli et icônes : adresses que la passerelle laisse passer sans connexion
+      (le téléphone les lit sans cookie). Ne pas les déplacer. #}
+  <link rel="icon" id="lien-favicon" href="/favicon-{{ prefs.accent }}.svg?v={{ empreinte_site() }}" type="image/svg+xml">
+  <link rel="icon" href="/icones/{{ prefs.accent }}-192.png?v={{ empreinte_site() }}" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" sizes="180x180" type="image/png" id="lien-icone-app" href="/apple-touch-icon-{{ prefs.accent }}.png?v={{ empreinte_site() }}">
+  <link rel="manifest" id="lien-manifeste" href="/manifest.webmanifest?a={{ prefs.accent }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="cinéthèque">
+  {#- ?v=1 : la même adresse que dans fonts.css (une seule copie téléchargée). #}
   <link rel="preload" href="{{ url_for('static', filename='fonts/archivo-latin.woff2') }}?v=1" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{ url_for('static', filename='fonts/dm-serif-display-latin.woff2') }}?v=1" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ asset('fonts.css') }}">

@@ -12,7 +12,7 @@
   <h1 class="page-t">{{ 'Comptes' if gere else 'Profils' }}</h1>
   <p class="intro-p">
     {%- if gere %}Les personnes qui ont accès au site, chacune avec sa propre bibliothèque. Valide les demandes, bloque ou supprime un compte.
-    {%- else %}Chaque personne autorisée par Cloudflare a sa propre bibliothèque. « Voir en tant que » affiche le site comme elle le voit.{% endif %}</p>
+    {%- else %}Chaque personne admise par la passerelle a sa propre bibliothèque. « Voir en tant que » affiche le site comme elle le voit.{% endif %}</p>
 
   {% if gere and pending %}
   <section class="acct-section" aria-labelledby="t-attente">
@@ -39,12 +39,11 @@
     <h2 class="sec-t" id="t-membres">Membres <span class="acct-count">{{ membres|length }}</span></h2>
     <div class="acct-list">
       {% for c in membres %}
-      <div class="acct-row" data-id="{{ c.id }}" data-mail="{{ c.email or 'administrateur (local)' }}">
+      <div class="acct-row" data-id="{{ c.id }}" data-mail="{{ c.email or "compte sans e-mail" }}">
         <div class="acct-av" aria-hidden="true">{{ (c.email or 'A')[0]|upper }}</div>
         <div class="acct-main">
-          <span class="acct-mail">{{ c.email or 'administrateur (local)' }}</span>
+          <span class="acct-mail">{{ c.email or "compte sans e-mail" }}</span>
           <span class="acct-sub">
-            {%- if c.local %}connexion locale · {% endif -%}
             {%- if c.derniere_cnx %}dernière connexion le {{ c.derniere_cnx }}{% else %}créé le {{ c.cree }}{% endif -%}
           </span>
         </div>

@@ -221,7 +221,7 @@ Code de référence : `panel/services/notifications.py` (envoi) et
 ## 7. Sécurité
 
 - L'API botpanel `/api/notify` est appelée **sans authentification**. Garde
-  botpanel sur ton **réseau local** (ou derrière un VPN / tunnel Cloudflare),
+  botpanel sur ton **réseau local** (ou derrière un VPN),
   jamais exposé nu sur Internet.
 - cinéthèque ne stocke aucun jeton Discord : toute la logique Discord vit dans
   botpanel.

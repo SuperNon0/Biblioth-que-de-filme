@@ -5,13 +5,12 @@ que tu as vu, ce que tu veux voir, suis tes séries épisode par épisode, mesur
 le temps passé et découvre de nouveaux films.
 
 **Multi-comptes à données cloisonnées** (chaque compte a SA bibliothèque)
-derrière **Cloudflare Zero Trust**, thème « encre » sombre ou clair avec une
+derrière la **passerelle Authentik** de super-nono.cc
+(https://cine.super-nono.cc), thème « encre » sombre ou clair avec une
 couleur d'accent au choix, pensé pour le téléphone comme pour l'ordinateur,
 installable en **PWA**
 (iPhone/Android). Construit avec **Python + Flask** et **SQLite**, alimenté par
-l'**API TMDB**. Aucune dépendance front (HTML/CSS/JS vanilla), aucun build ;
-côté serveur, seule la vérification du JWT Cloudflare ajoute **PyJWT +
-cryptography** (installés via `apt`).
+l'**API TMDB**. Aucune dépendance front (HTML/CSS/JS vanilla), aucun build.
 
 ---
 
@@ -57,22 +56,19 @@ cryptography** (installés via `apt`).
 
 ---
 
-## Auth v2 (multi-comptes cloisonnés)
+## Connexion et comptes (passerelle Authentik, v30)
 
-- **Cloudflare Access = portier** : il authentifie l'e-mail (JWT vérifié côté app,
-  `aud` + `iss`). L'app gère ensuite les **rôles** et le **cycle de vie** des
-  comptes.
-- **Rôles** : `super_admin` (toi — connexion locale par mot de passe **+** e-mail)
-  et `membre`. Le **dernier super-admin est indestructible**.
+- **Pas de connexion propre au site** : Authentik connecte la personne, la
+  passerelle transmet son e-mail. Le site ne le croit que si `X-Passerelle-Cle`
+  vaut `PASSERELLE_CLE` (`/etc/cinetheque/.env`), via `panel/passerelle_auth.py`
+  (kit copié tel quel).
+- **Comptes du site** retrouvés par e-mail, créés à la première visite.
+  **Rôles** du site : `super_admin` et `membre`. Le dernier super-admin est
+  indestructible.
 - **Cloisonnement** : `titres` et `listes` portent un `compte_id` ; tout le reste
-  en hérite via `titre_id`. Chaque requête filtre par `compte_courant_id()`, les
-  écritures sont gardées par `_owns()`.
-- **Impersonation** (« voir en tant que ») : un super-admin peut consulter le
-  compte d'un membre, avec un bandeau et un retour en arrière.
-- **Site « perso »** : un e-mail autorisé par Cloudflare mais inconnu est créé
-  automatiquement en `actif` (réglage `cap_account_management=off`).
-- Permissions par site dans `config.json` (clés `cap_*`). Détails complets :
-  [`docs/authentification-v2.md`](docs/authentification-v2.md).
+  en hérite via `titre_id`. Chaque requête filtre par `compte_courant_id()`.
+- **Voir en tant que** : un super-admin peut consulter le compte d'un membre.
+- Détails : [`docs/passerelle.md`](docs/passerelle.md).
 
 ---
 
@@ -85,14 +81,15 @@ Tout le code applicatif est dans **`panel/`** :
 | `app.py` | Création de l'app Flask + enregistrement des blueprints. |
 | `config.py` | Chargement de la config (`PANEL_CONFIG`, défauts, clés `cf_*`/`cap_*`). |
 | `settings_store.py` | Réglages éditables à l'exécution (clé TMDB, notifs…). |
-| `auth.py` | Cloudflare Access (JWT + diagnostic), sessions `compte_id`/`role`, impersonation, `compte_courant_id()`, décorateurs. |
+| `passerelle_auth.py` | Kit de la passerelle (copié tel quel) : identité, jetons de machines, guichet OAuth du MCP. |
+| `auth.py` | Comptes retrouvés par e-mail, impersonation, `compte_courant_id()`, décorateurs. |
 | `permissions.py` | Capacités par site (`off` / `membre` / `super_admin`). |
 | `db.py` | SQLite par thread ; schéma `comptes`/`audit`/`app_settings` + `compte_id` ; `bootstrap_accounts()` (amorce + migration), `audit()`. |
 | `tmdb.py` | Client de l'API TMDB (urllib, sans dépendance) + cache mémoire des réponses. |
-| `routes/` | Blueprints : `pages` (dont l'icône iOS servie à la racine `/apple-touch-icon.png`), `auth_routes` (passerelle), `accounts_routes` (comptes + impersonation + Cloudflare/diagnostic), `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`, `settings`, `mcp` (serveur MCP pour Claude, voir `docs/mcp.md`). |
+| `routes/` | Blueprints : `pages` (dont l'icône iOS servie à la racine `/apple-touch-icon.png`), `auth_routes` (passerelle), `accounts_routes` (comptes + impersonation), `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`, `settings`, `mcp` (serveur MCP pour Claude, voir `docs/mcp.md`). |
 | `services/` | `posters` (cache local), `sync` (TMDB→base, par compte), `statistics` (par compte), `notifications`, `scheduler`, `mcp_tools` (outils du connecteur Claude). |
 | `static/` | `style.css` (jetons `:root`, thème encre, accents `data-accent`), `js/` (scripts sans compilation chargés dans l'ordre : `commun`, `cartes`, `menu`, `navigation`, `fiche`, `accueil`, `bibliotheque`, `decouvrir`, `futur`, `listes`, `profil`, `parametres`, `aide`, `demarrage` ; `comptes` pour la page Comptes), `fonts.css`, `logo.svg`, `favicon.svg`, `logo.png`, icônes d'app par couleur d'accent (`icones/<accent>-180/192/512.png` + `<accent>.svg`, générées par `scripts/generer-icones.py`), icônes historiques « or » (`apple-touch-icon.png`, `icon-*.png`), `sw.js`. Le manifeste est servi par la route `/manifest.webmanifest?a=<accent>`. |
-| `templates/` | `_base.html` (gabarit commun : accent et thème posés sur `<html>`), `_icons.html` (icônes `#i-…`), `_logo.html`, `index.html`, `login.html`, `forgot.html`, `comptes.html`, écrans d'accès (`demande`, `attente`, `refus`, `bloque`), `bienvenue.html`. |
+| `templates/` | `_base.html` (gabarit commun : accent et thème posés sur `<html>`), `_icons.html` (icônes `#i-…`), `_logo.html`, `index.html`, `connexion.html`, `comptes.html`, écrans d'accès (`demande`, `attente`, `refus`, `bloque`), `bienvenue.html`. |
 
 **Conventions**
 
@@ -122,7 +119,7 @@ bash -n install.sh scripts/*.sh proxmox/*.sh
 
 - `install.sh` — idempotent (utilisateur dédié, config, systemd, sudoers).
 - `scripts/update-panel.sh` — mise à jour GitHub (auto-remplaçante, détachée).
-- `scripts/reset-admin-password.sh` — reset du mot de passe depuis le terminal.
+- `scripts/verifier-site.sh` — vérifie le branchement derrière la passerelle (kit).
 - `proxmox/cinetheque-lxc.sh` — déploiement LXC en une commande.
 
 ---
@@ -146,12 +143,19 @@ git clone https://github.com/SuperNon0/Biblioth-que-de-filme.git /opt/cinetheque
 sudo bash /opt/cinetheque-src/install.sh
 ```
 
-Puis ouvre `http://<ip>:8080`, connecte-toi avec le mot de passe affiché, et
-renseigne ta **clé API TMDB** (gratuite) dans **Paramètres**.
+Puis :
+
+1. Hub de la passerelle → « Brancher un projet » : copie `PASSERELLE_CLE` dans
+   `/etc/cinetheque/.env` (une seule ligne), puis `systemctl restart cinetheque-panel`.
+2. Hub → ajoute le site (sous-domaine `cine`, cible `<ip>:8080`).
+3. Ouvre https://cine.super-nono.cc et renseigne ta **clé API TMDB** (gratuite)
+   dans **Paramètres**.
 
 ### Développement local
 
 ```bash
+echo "PASSERELLE_DEV_EMAIL=toi@exemple.fr" > .env   # sans passerelle, en local
+echo "PASSERELLE_DEV_ADMIN=1" >> .env
 cd panel
 pip install flask          # ou apt install python3-flask
 python3 app.py             # http://127.0.0.1:8080 avec une base ./.data
@@ -163,19 +167,13 @@ Gratuite pour un usage personnel : crée un compte sur
 [themoviedb.org](https://www.themoviedb.org/), va dans Paramètres → API, copie
 la clé, colle-la dans les Paramètres du site.
 
-### Mot de passe oublié
-
-```bash
-sudo bash /opt/cinetheque/scripts/reset-admin-password.sh
-```
-
 ---
 
 ## Connecteur Claude (MCP)
 
-Claude peut tester et piloter le site en direct via un serveur MCP intégré
-(`/mcp`), protégé par une **clé API dédiée** à générer dans **Paramètres →
-Connecteur Claude (MCP)**. Installation pas à pas : [`docs/mcp.md`](docs/mcp.md).
+Claude peut tester et piloter le site en direct via un serveur MCP intégré,
+branché par OAuth : adresse **`https://cine.super-nono.cc/api/mcp`**, Client ID
+et secret vides. Installation pas à pas : [`docs/mcp.md`](docs/mcp.md).
 
 ## Notifications (Discord via botpanel)
 

@@ -75,8 +75,8 @@ async function api(path, { method = "GET", body, signal } = {}) {
     resp = await fetch(path, opts);
   } catch (err) {
     if (err && err.name === "AbortError") throw err;
-    // En ligne mais requête bloquée : en pratique, session Cloudflare expirée
-    // (redirection vers sa page de connexion). On recharge pour se reconnecter.
+    // En ligne mais requête bloquée : en pratique, session de la passerelle expirée
+    // (redirection vers la page de connexion Authentik). On recharge pour se reconnecter.
     if (navigator.onLine) reloadForLogin();
     throw new Error(navigator.onLine ? "Le site ne répond pas." : "Pas de connexion internet.");
   }
@@ -506,18 +506,17 @@ async function enregistrerPrefs(patch, { message = "Enregistré" } = {}) {
 }
 
 /* Icônes d'app à la couleur de l'accent : onglet, manifeste (Android) et
-   icône d'écran d'accueil iPhone (intégrée à la page, voir app.py). */
+   icône d'écran d'accueil iPhone. Toutes sur des adresses que la passerelle
+   laisse passer sans connexion (/favicon-…, /manifest.webmanifest,
+   /apple-touch-icon-…) : le téléphone les lit sans cookie. */
 async function majIconesApp() {
   const a = PREFS.accent;
   const fav = $("#lien-favicon");
-  if (fav) fav.href = `/static/icones/${a}.svg`;
+  if (fav) fav.href = `/favicon-${a}.svg`;
   const man = $("#lien-manifeste");
   if (man) man.href = `/manifest.webmanifest?a=${a}`;
-  try {
-    const r = await api("/api/icone-app");
-    const ln = $("#lien-icone-app");
-    if (ln && r.apple) ln.href = r.apple;
-  } catch { /* l'icône se mettra à jour au prochain chargement */ }
+  const ln = $("#lien-icone-app");
+  if (ln) ln.href = `/apple-touch-icon-${a}.png`;
 }
 
 /* Le service worker garde la page « / » pour démarrer vite : elle est retirée
