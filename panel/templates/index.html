@@ -771,4 +771,18 @@
                "decouvrir", "futur", "listes", "profil", "parametres", "aide", "demarrage"] %}
 <script defer src="{{ asset('js/' ~ js ~ '.js') }}"></script>
 {%- endfor %}
+{#- Filet de sécurité : si un script n'a pas pu se charger (connexion expirée
+    pendant le chargement…), un bandeau « Recharger » plutôt qu'un écran vide. #}
+<script>
+addEventListener("load", function () {
+  if (window.CT_DEMARRE || document.getElementById("bandeau-reco")) return;
+  var d = document.createElement("div");
+  d.className = "bandeau"; d.id = "bandeau-reco"; d.setAttribute("role", "alert");
+  d.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>'
+    + "<span><b>Connexion à rafraîchir.</b> La page n'a pas pu se charger.</span>"
+    + '<span class="esp"></span><button class="btn xs" type="button">Recharger</button>';
+  d.querySelector("button").addEventListener("click", function () { location.reload(); });
+  (document.querySelector(".main") || document.body).prepend(d);
+});
+</script>
 {% endblock %}

@@ -57,6 +57,24 @@ rien de privé :
 `/api/mcp/oauth/autoriser` et `/api/mcp/oauth/deconnecter` restent derrière
 Authentik.
 
+## Appli de l'écran d'accueil et connexion expirée (v30.1)
+
+Connexion expirée = toute requête reçoit une redirection vers
+`auth.super-nono.cc`, puis le retour passe par `/outpost.goauthentik.io/callback`.
+
+- `sw.js` ne répond **jamais** lui-même aux navigations quand le téléphone est
+  en ligne : le navigateur suit les redirections de la passerelle sans lui.
+  Hors ligne seulement, il sert la dernière page gardée. La page est gardée à
+  part (message `garder-page` envoyé par `demarrage.js` une fois la connexion
+  confirmée par `/api/moi`), jamais une redirection, une réponse opaque, la
+  page de connexion ou une réponse vide.
+- `api()` (`js/commun.js`) appelle avec `redirect: "manual"` : réponse
+  redirigée ou opaque, 401, 403 en HTML ou HTML au lieu de JSON = connexion
+  expirée → rechargement de la page (une fois par minute au plus, garde-fou
+  `ct-reload` dans `sessionStorage`), sinon bandeau « Connexion à rafraîchir ».
+- Retour dans l'appli (`pageshow` reprise en mémoire, `visibilitychange`) :
+  page vide ou `/api/moi` refusé → rechargement.
+
 ## Fichier `.env`
 
 Voir `.env.example`. Seuls `PASSERELLE_CLE`, `PASSERELLE_URL_SITE`,

@@ -53,19 +53,53 @@ function signaler(type, detail = {}) {
 }
 
 /* ------------------------------------------------------------- appels API */
+/* Connexion expirée : la passerelle (Authentik) répond à toute requête par une
+   redirection vers auth.super-nono.cc. Pour un appel d'API, on le voit à une
+   réponse redirigée ou opaque, à un 401, ou à du HTML au lieu de JSON. On
+   recharge alors la page entière (le navigateur repasse par la connexion), au
+   plus une fois par minute ; au-delà, un bandeau « Connexion à rafraîchir »
+   avec un bouton « Recharger » remplace la boucle de rechargements. */
+function connexionExpiree(resp) {
+  if (!resp) return false;
+  if (resp.type === "opaqueredirect" || resp.type === "opaque" || resp.redirected) return true;
+  if (resp.status === 401) return true;
+  const type = resp.headers.get("content-type") || "";
+  // 403 en HTML (et non le JSON « Compte inactif » ou « réservé à l'admin ») :
+  // refus de la passerelle, pas un refus du site.
+  if (resp.status === 403 && !type.includes("json")) return true;
+  // Une page HTML (connexion, écran d'accès) là où l'API répond toujours en JSON.
+  return resp.ok && type.includes("text/html");
+}
+
+function bandeauReconnexion() {
+  if (document.getElementById("bandeau-reco")) return;
+  const div = document.createElement("div");
+  div.className = "bandeau";
+  div.id = "bandeau-reco";
+  div.setAttribute("role", "alert");
+  div.innerHTML = `${ic("alert")}<span><b>Connexion à rafraîchir.</b> La page n'a pas pu se charger.</span>`
+    + `<span class="esp"></span><button class="btn xs" type="button">Recharger</button>`;
+  div.querySelector("button").addEventListener("click", () => location.reload());
+  const main = document.querySelector(".main");
+  if (main) main.prepend(div); else document.body.prepend(div);
+}
+
 // Recharge la page pour repasser par la connexion, au plus une fois par minute
 // (évite une boucle de rechargements si le serveur est simplement injoignable).
 function reloadForLogin() {
   let last = 0;
   try { last = Number(sessionStorage.getItem("ct-reload")) || 0; } catch (_) { /* privé */ }
-  if (Date.now() - last < 60000) return;
+  if (Date.now() - last < 60000) { bandeauReconnexion(); return; }
   try { sessionStorage.setItem("ct-reload", String(Date.now())); } catch (_) { /* privé */ }
   location.reload();
 }
 
 async function api(path, { method = "GET", body, signal } = {}) {
   // X-Cinetheque : preuve que l'appel vient de notre propre page (anti-CSRF).
-  const opts = { method, headers: { "X-Cinetheque": "1" }, signal };
+  // redirect « manual » : une redirection vers la page de connexion n'est pas
+  // suivie (pas d'erreur CORS) ; elle revient comme réponse « opaqueredirect ».
+  const opts = { method, headers: { "X-Cinetheque": "1" }, signal,
+    credentials: "same-origin", redirect: "manual" };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -75,17 +109,29 @@ async function api(path, { method = "GET", body, signal } = {}) {
     resp = await fetch(path, opts);
   } catch (err) {
     if (err && err.name === "AbortError") throw err;
-    // En ligne mais requête bloquée : en pratique, session de la passerelle expirée
-    // (redirection vers la page de connexion Authentik). On recharge pour se reconnecter.
+    // En ligne mais requête bloquée : en pratique, session de la passerelle expirée.
     if (navigator.onLine) reloadForLogin();
     throw new Error(navigator.onLine ? "Le site ne répond pas." : "Pas de connexion internet.");
   }
-  // Session de l'app expirée : retour au parcours de connexion.
-  if (resp.status === 401) { reloadForLogin(); throw new Error("Session expirée."); }
+  if (connexionExpiree(resp)) { reloadForLogin(); throw new Error("Connexion expirée."); }
   let data = {};
   try { data = await resp.json(); } catch (_) { /* réponse vide */ }
   if (!resp.ok) throw new Error(data.error || `Erreur ${resp.status}`);
   return data;
+}
+
+/* La connexion est-elle toujours bonne ? Petit appel à /api/moi.
+   true : oui ; false : expirée ; null : on ne sait pas (hors ligne). */
+async function sessionValide() {
+  try {
+    const r = await fetch("/api/moi", { headers: { "X-Cinetheque": "1" }, cache: "no-store",
+      credentials: "same-origin", redirect: "manual" });
+    if (connexionExpiree(r)) return false;
+    if (r.status === 403) return false;  // compte inactif ou en attente : l'écran d'accès s'affichera
+    return r.ok ? true : null;
+  } catch (_) {
+    return null;  // réseau indisponible : on ne conclut rien
+  }
 }
 
 /* ------------------------------------------------------------------ dates */
