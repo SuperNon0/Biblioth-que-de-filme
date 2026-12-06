@@ -88,6 +88,8 @@ existants de `style.css`, sans retoucher les feuilles de style existantes.
   réversible propose « Annuler » (`toast(…, {annuler})`).
 - Service worker : le nom du cache suit `VERSION` — l'incrémenter à chaque
   changement de front.
+  Il ne répond jamais lui-même aux navigations en ligne (redirections de la
+  passerelle) : voir « Appli de l'écran d'accueil » dans `docs/passerelle.md`.
 - Épisode « diffusé » : date ≤ aujourd'hui (fuseau `timezone`), ou sans date
   mais suivi d'un épisode diffusé — `sync.flag_diffuses()` / `sync.ep_diffuse_sql()`.
   Les marquages groupés et la progression ne comptent que ceux-là.
