@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Accueil : grande carte « Reprendre » (A2), rangées de
+   Ciné — Accueil : grande carte « Reprendre » (A2), rangées de
    suggestions dans l'ordre choisi (A1, A3), « Bientôt au cinéma » avec la
    cloche en un geste (A5) et squelettes pendant le chargement (A4).
    Le dernier accueil connu s'affiche tout de suite (cache local), puis se

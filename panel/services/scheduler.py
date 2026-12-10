@@ -3,9 +3,15 @@
 Un thread tourne en arrière-plan et, à intervalle régulier :
 - resynchronise les épisodes des séries suivies, de TOUS les comptes (nouvelle
   saison, dates des épisodes à venir) ;
-- si Discord est activé, notifie aux super-admins les **nouveaux épisodes**
-  diffusés depuis la dernière vérification et les **alertes de sortie** (film
-  au cinéma / dispo en streaming).
+- si le module BotPanel est allumé (dans le hub), notifie les **nouveaux
+  épisodes** diffusés depuis la dernière vérification et les **alertes de
+  sortie** (film au cinéma / dispo en streaming). Seulement pour les comptes
+  des admins d'Authentik (``kit.comptes()``, ``admin: true``) : BotPanel et
+  Discord sont pour Noë. Les bibliothèques des autres personnes ne déclenchent
+  aucune notification (elles sont synchronisées quand même).
+
+Les notifications partent par le kit (``services/notifications.envoyer``), qui
+envoie au hub, qui envoie à BotPanel.
 
 Chaque notification n'est envoyée qu'une fois (drapeaux ``episodes.notifie`` et
 ``alertes.vue``, posés seulement si l'envoi a réussi). Le thread ne plante
@@ -17,7 +23,7 @@ import time
 from datetime import date, timedelta
 
 import db
-import settings_store
+import passerelle
 from context import get_tmdb
 from services import notifications, sync
 from tmdb import TMDBError
@@ -69,11 +75,16 @@ def _loop(app, interval):
 
 def run_checks():
     """Un cycle : synchronise les séries de tous les comptes ; les notifications
-    (super-admins seulement) ne partent que si Discord est activé."""
-    notifier = bool(settings_store.get("notif_discord_enabled"))
-    _check_episodes(notifier)
-    if notifier:
-        _check_alertes()
+    (admins seulement) ne partent que si le module BotPanel est allumé."""
+    notifier = notifications.actif()
+    admins = passerelle.admins() if notifier else set()
+    _check_episodes(notifier and bool(admins), admins)
+    if notifier and admins:
+        _check_alertes(admins)
+
+
+def _personne(email):
+    return passerelle.nom_de((email or "").lower())
 
 
 def _saisons_a_rafraichir(titre_id, saisons):
@@ -93,15 +104,14 @@ def _saisons_a_rafraichir(titre_id, saisons):
             or en_base.get(s["numero"]) != s.get("nb_episodes")]
 
 
-def _check_episodes(notifier):
+def _check_episodes(notifier, admins=frozenset()):
     # On inclut les séries déjà **entièrement vues** : quand une nouvelle
     # saison sort (ex. « Beauty in Black » S3 après S1+S2 vues), il faut la
     # détecter, la notifier, et repasser la série « en cours » pour qu'elle
     # revienne dans « Reprendre » sans avoir à la rechercher. Les séries des
     # membres sont synchronisées aussi, mais ne déclenchent PAS de notification.
     series = db.q(
-        """SELECT t.id, t.tmdb_id, t.titre, t.affiche_url, t.statut,
-                  c.role = 'super_admin' AS notifiable
+        """SELECT t.id, t.tmdb_id, t.titre, t.affiche_url, t.statut, c.email
            FROM titres t JOIN comptes c ON c.id = t.compte_id
            WHERE t.type='serie' AND t.statut IN ('en_cours','a_voir','vu')
            AND t.tmdb_id IS NOT NULL"""
@@ -111,7 +121,7 @@ def _check_episodes(notifier):
     for s in series:
         try:
             _sync_serie(tmdb, s)
-            if notifier and s["notifiable"]:
+            if notifier and (s["email"] or "").lower() in admins:
                 _notifier_episodes(s)
         except TMDBError:
             continue
@@ -154,15 +164,12 @@ def _notifier_episodes(s):
             db.run("UPDATE episodes SET notifie=1 WHERE id=?", (e["id"],))
             continue
         code = f"S{e['saison']:02d}E{e['numero']:02d}"
-        titre = f"{s['titre']} — nouvel épisode"
-        msg = f"📺 {s['titre']} {code}" + (f" — {e['nom']}" if e["nom"] else "")
-        envoye = notifications.notify("episode", titre, msg, {
-            "serie": s["titre"], "code": code, "titre": e["nom"] or "",
-            "saison": str(e["saison"]), "episode": str(e["numero"]),
+        envoye = notifications.envoyer(
+            "episode", serie=s["titre"], code=code, titre=e["nom"] or "",
+            saison=str(e["saison"]), episode=str(e["numero"]),
+            personne=_personne(s["email"]), id=str(e["id"]),
             # affiche = poster de la série ; image = vignette de l'épisode.
-            "affiche": s["affiche_url"] or "",
-            "image": e["image"] or s["affiche_url"] or "",
-        })
+            affiche=s["affiche_url"] or "", image=e["image"] or s["affiche_url"] or "")
         if envoye:  # échec (botpanel injoignable) : nouvel essai au cycle suivant
             db.run("UPDATE episodes SET notifie=1 WHERE id=?", (e["id"],))
 
@@ -171,18 +178,20 @@ def _notifier_episodes(s):
 _MODES_STREAMING = ("Abonnement", "Gratuit", "Avec pubs")
 
 
-def _check_alertes():
+def _check_alertes(admins):
     tmdb = get_tmdb()
     tmdb.cache = False
-    # Seules les alertes des comptes super-admin sont notifiées.
+    # Seules les alertes des comptes des admins (Authentik) sont notifiées.
     alertes = db.q(
         """SELECT a.id, a.canal, a.titre_id, t.titre, t.tmdb_id, t.type,
-                  t.date_sortie, t.affiche_url
+                  t.date_sortie, t.affiche_url, c.email
            FROM alertes a JOIN titres t ON t.id = a.titre_id
-           WHERE a.vue = 0
-           AND t.compte_id IN (SELECT id FROM comptes WHERE role='super_admin')"""
+           JOIN comptes c ON c.id = t.compte_id
+           WHERE a.vue = 0"""
     )
     for a in alertes:
+        if (a["email"] or "").lower() not in admins:
+            continue
         try:
             _alerte(tmdb, a)
         except TMDBError:
@@ -205,10 +214,8 @@ def _alerte(tmdb, a):
                 db.run("UPDATE titres SET date_sortie=? WHERE id=?", (locale, a["titre_id"]))
                 sortie = locale
         if sortie and sortie <= today:
-            if notifications.notify("cine", f"{a['titre']} — au cinéma",
-                                    f"🎬 {a['titre']} est maintenant au cinéma !",
-                                    {"titre": a["titre"], "canal": "cinéma",
-                                     "affiche": affiche, "image": affiche}):
+            if notifications.envoyer("cine", titre=a["titre"], canal="cinéma",
+                                     personne=_personne(a["email"]), affiche=affiche, image=affiche):
                 db.run("UPDATE alertes SET vue=1 WHERE id=?", (a["id"],))
     elif a["canal"] == "streaming" and a["tmdb_id"]:
         detail = (tmdb.movie(a["tmdb_id"]) if a["type"] == "film"
@@ -219,8 +226,6 @@ def _alerte(tmdb, a):
                        if p.get("mode") in _MODES_STREAMING]
         if plateformes:
             noms = ", ".join(p["nom"] for p in plateformes[:3])
-            if notifications.notify("streaming", f"{a['titre']} — en streaming",
-                                    f"📺 {a['titre']} est dispo sur {noms}.",
-                                    {"titre": a["titre"], "plateformes": noms,
-                                     "affiche": affiche, "image": affiche}):
+            if notifications.envoyer("streaming", titre=a["titre"], plateformes=noms,
+                                     personne=_personne(a["email"]), affiche=affiche, image=affiche):
                 db.run("UPDATE alertes SET vue=1 WHERE id=?", (a["id"],))

@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Aide : questions fréquentes en accordéon avec recherche
+   Ciné — Aide : questions fréquentes en accordéon avec recherche
    (R7). #aide/saison ouvre directement la réponse « aide-saison ».
    ========================================================================= */
 "use strict";

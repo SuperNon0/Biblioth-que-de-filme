@@ -1,4 +1,10 @@
-"""Catalogue des outils du serveur MCP de cinéthèque.
+"""Outils Claude (MCP) propres à Ciné, déclarés au kit (``@kit.outil``).
+
+Le kit sert ``/api/mcp`` et son guichet OAuth, et ajoute l'outil commun
+``site`` (etat, journal, verifier, comptes, mettre_a_jour, revenir), qui
+remplace les anciens ``etat_du_site``, ``verifier_site``, ``mettre_a_jour_site``
+et ``journal``. Les autres outils gardent **les mêmes noms et les mêmes
+paramètres** qu'avant : Claude ne voit aucune différence.
 
 Principe : chaque outil est une **fine surcouche des routes /api/* du site**.
 L'appel est rejoué *dans le processus* (client de test Flask, aucun aller-retour
@@ -19,16 +25,14 @@ l'inscrire dans ``TOOLS`` avec sa description et son schéma JSON.
 import json
 import posixpath
 import re
-import time
-from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import unquote
 
-from flask import current_app, g, has_app_context
+from flask import current_app, g, has_app_context, has_request_context
+from passerelle_kit import ErreurOutil
 
 import auth
 import db
 
-DEMARRAGE = int(time.time())
 
 # Taille des réponses : on allège ce qui part vers Claude (moins de jetons,
 # réponses plus rapides). Les détails restent accessibles via les paramètres.
@@ -42,14 +46,15 @@ CHAMPS_TITRE = ("id", "tmdb_id", "type", "titre", "annee", "statut", "favori",
 # « /api/%72eset » atteignait /api/reset sans confirmation.
 # Écritures qui exigent confirm="OUI" (en plus de tout DELETE) :
 _ENDPOINTS_SENSIBLES = {
-    "settings.reset_data", "settings.import_data", "settings.update",
-    "settings.set_settings", "settings.repair_data", "settings.notif_test",
+    "settings.reset_data", "settings.set_settings", "settings.repair_data",
 }
-_BLUEPRINTS_SENSIBLES = {"accounts"}  # comptes, rôles, impersonation
-# Jamais depuis le MCP : régénérer/révoquer sa propre clé, ou « Déconnecter
-# Claude », couperait le connecteur.
-_ENDPOINTS_INTERDITS = {"mcp.generer_cle", "mcp.revoquer_cle", "mcp_deconnecter",
-                        "mcp_autoriser", "mcp.endpoint_oauth"}
+# comptes, « voir en tant que » ; « passerelle » : toute écriture sur une adresse
+# commune du kit (import de Mes données, mise à jour, réglages, essais BotPanel).
+_BLUEPRINTS_SENSIBLES = {"accounts", "passerelle"}
+# Jamais depuis Claude : « Déconnecter Claude », le guichet OAuth ou /api/mcp
+# lui-même couperaient ou boucleraient le connecteur.
+_ENDPOINTS_INTERDITS = {"passerelle_mcp", "passerelle_mcp_deconnecter", "passerelle_mcp_autoriser",
+                        "passerelle_mcp_inscription", "passerelle_mcp_jeton"}
 _METHODES = ("GET", "POST", "PATCH", "DELETE")
 # Réponse brute d'appel_api plafonnée (GET /api/library brut : ~1 Mo).
 REPONSE_MAX = 50_000
@@ -58,7 +63,7 @@ REPONSE_MAX = 50_000
 _CHEMIN_OK = re.compile(r"/api/[A-Za-z0-9_\-./]*")
 
 
-class OutilErreur(Exception):
+class OutilErreur(ErreurOutil):
     """Erreur renvoyée proprement à Claude (isError=true), sans trace Python."""
 
 
@@ -87,11 +92,17 @@ def api(method, path, query=None, body=None, app=None, compte_id=None):
     with app.app_context():
         client = app.test_client()
         # X-Cinetheque : l'appel vient du site lui-même (garde anti-CSRF).
-        # X-Cinetheque-Interne : jeton du processus → identité du compte MCP,
-        # sans passer par la passerelle ; Mcp : auteur « mcp » au journal.
+        # X-Cinetheque-Interne : jeton du processus → identité du compte MCP ;
+        # clé et e-mail : la garde du kit voit la même personne ; Mcp : auteur
+        # « mcp » au journal.
+        # Groupes de la personne de Claude (admin ou non) quand on est dans /api/mcp.
+        groupes = None
+        if has_request_context() and g.get("_pk_via") == "claude" and g.get("_pk_u") is not None:
+            groupes = list(g._pk_u.groupes)
+        entetes = auth.entetes_internes(auth.get_compte(compte_id), groupes)
+        entetes[auth.ENTETE_MCP] = "1"
         resp = client.open(path, method=method, query_string=query or None, json=body,
-                           headers={"X-Cinetheque": "1", auth.ENTETE_INTERNE: auth.INTERNE,
-                                    auth.ENTETE_COMPTE: str(compte_id), auth.ENTETE_MCP: "1"})
+                           headers=entetes)
         with resp:  # referme aussi les fichiers servis (app.js, style.css…)
             if 300 <= resp.status_code < 400:
                 return resp.status_code, {"redirection": resp.headers.get("Location")}
@@ -133,119 +144,6 @@ def _alleger(titre):
 def _sans_vide(d):
     """Retire les paramètres absents (None / "") avant de les passer à l'API."""
     return {k: v for k, v in d.items() if v not in (None, "")}
-
-
-# ── Outils : état & diagnostic ───────────────────────────────────────────────
-def etat_du_site(_args):
-    version = _ok("GET", "/api/version")
-    reglages = _ok("GET", "/api/settings")
-    compte = _compte_mcp()
-    n = db.q1("SELECT COUNT(*) AS n, SUM(type='film') AS films, SUM(type='serie') AS series "
-              "FROM titres WHERE compte_id = ?", (compte["id"],))
-    return {
-        "version": version.get("version"),
-        "dernier_changement": version.get("message"),
-        "demarre_le": time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(DEMARRAGE)),
-        "en_ligne_depuis_s": int(time.time()) - DEMARRAGE,
-        "compte": compte["email"] or f"#{compte['id']}",
-        "tmdb_configuree": reglages.get("tmdb_configuree"),
-        "bibliotheque": {"titres": n["n"], "films": n["films"] or 0,
-                         "series": n["series"] or 0},
-    }
-
-
-# Parcours de contrôle : routes en lecture seule, comme les ouvre l'interface,
-# (méthode, chemin, paramètres, dépend de TMDB). Les routes TMDB ne sont
-# testées que si TMDB répond : sinon elles sont « non testées », pas en échec.
-_PARCOURS = [
-    ("GET", "/", None, False), ("GET", "/sw.js", None, False),
-    ("GET", "/sante", None, False), ("GET", "/manifest.webmanifest", None, False),
-    ("GET", "/apple-touch-icon.png", None, False), ("GET", "/icones/lavande-maskable-512.png", None, False),
-    ("GET", "/static/js/commun.js", None, False), ("GET", "/static/js/fiche.js", None, False),
-    ("GET", "/static/style.css", None, False), ("GET", "/static/fonts.css", None, False),
-    ("GET", "/api/version", None, False), ("GET", "/api/settings", None, False),
-    ("GET", "/api/prefs", None, False), ("GET", "/api/library/genres", None, False),
-    ("GET", "/api/library", None, False), ("GET", "/api/library", {"type": "serie"}, False),
-    ("GET", "/api/lists", None, False), ("GET", "/api/lists/presets", None, False),
-    ("GET", "/api/stats", None, False), ("GET", "/api/journal", None, False),
-    ("GET", "/api/roulette", None, False), ("GET", "/api/comptes", None, False),
-    ("GET", "/api/moi", None, False), ("GET", "/api/mcp-cle", None, False),
-    ("GET", "/.well-known/oauth-authorization-server", None, False),
-    ("GET", "/api/to-add", None, True), ("GET", "/api/genres", None, True),
-    ("GET", "/api/suggestions", None, True), ("GET", "/api/upcoming", None, True),
-    ("GET", "/api/discover", None, True), ("GET", "/api/providers/all", None, True),
-    ("GET", "/api/search", {"q": "Inception"}, True),
-]
-# Durée maximale du parcours complet : au-delà, le client MCP coupe sans
-# diagnostic (avec un TMDB lent, le parcours séquentiel prenait ~3 min).
-BUDGET_VERIF = 20
-
-
-def _sonde(app, method, path, query, compte_id=None):
-    t0 = time.perf_counter()
-    try:
-        status, data = api(method, path, query, app=app, compte_id=compte_id)
-        erreur = data.get("error") if isinstance(data, dict) else None
-        if 300 <= status < 400:
-            erreur = f"redirection vers {data.get('redirection')}"
-    except Exception as exc:  # noqa: BLE001 - une route qui plante doit apparaître
-        status, erreur = 500, f"{type(exc).__name__}: {exc}"
-    ligne = {"statut": status, "ok": status < 300,
-             "ms": round((time.perf_counter() - t0) * 1000)}
-    if erreur:
-        ligne["erreur"] = erreur
-    return ligne
-
-
-def verifier_site(_args):
-    """Teste TMDB, puis ouvre chaque écran/API principal en parallèle."""
-    app = current_app._get_current_object()
-    cid = _compte_mcp()["id"]
-    tmdb = _sonde(app, "POST", "/api/settings/tmdb-test", None, cid)
-    parcours = list(_PARCOURS)
-    for typ in ("film", "serie"):  # une fiche de chaque sorte
-        row = db.q1("SELECT id FROM titres WHERE compte_id = ? AND type = ? "
-                    "ORDER BY id LIMIT 1", (cid, typ))
-        if row:
-            parcours.append(("GET", f"/api/title/{row['id']}", None, False))
-    liste = db.q1("SELECT id FROM listes WHERE compte_id = ? ORDER BY id LIMIT 1", (cid,))
-    if liste:
-        parcours.append(("GET", f"/api/lists/{liste['id']}", None, False))
-
-    resultats = []
-    pool = ThreadPoolExecutor(max_workers=6)
-    try:
-        futures = {}
-        for method, path, query, via_tmdb in parcours:
-            libelle = f"{method} {path}" + (f"?{'&'.join(f'{k}={v}' for k, v in query.items())}"
-                                            if query else "")
-            ligne = {"route": libelle, "tmdb": via_tmdb}
-            resultats.append(ligne)
-            if via_tmdb and not tmdb["ok"]:
-                ligne.update(ok=None, statut=None, erreur="non testé (TMDB injoignable)")
-            else:
-                futures[pool.submit(_sonde, app, method, path, query, cid)] = ligne
-        fini, _ = wait(futures, timeout=BUDGET_VERIF)
-        for fut, ligne in futures.items():
-            if fut in fini:
-                ligne.update(fut.result())
-            else:
-                ligne.update(ok=False, statut=None,
-                             erreur=f"pas de réponse en {BUDGET_VERIF} s")
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
-    echecs_site = sum(1 for r in resultats if r["ok"] is False and not r["tmdb"])
-    echecs_tmdb = sum(1 for r in resultats if r["ok"] is False and r["tmdb"])
-    non_testees = sum(1 for r in resultats if r["ok"] is None)
-    bilan = ["site OK ✓" if not echecs_site else f"site : {echecs_site} route(s) en échec"]
-    if not tmdb["ok"]:
-        bilan.append(f"TMDB injoignable ({tmdb.get('erreur') or tmdb['statut']}), "
-                     f"{non_testees} route(s) non testée(s)")
-    else:
-        bilan.append("TMDB OK ✓" if not echecs_tmdb
-                     else f"TMDB : {echecs_tmdb} route(s) en échec")
-    return {"bilan": " ; ".join(bilan), "tmdb": tmdb, "routes": resultats}
 
 
 # ── Outils : bibliothèque ────────────────────────────────────────────────────
@@ -384,11 +282,6 @@ def statistiques(_args):
     return _ok("GET", "/api/stats")
 
 
-def journal(args):
-    events = _ok("GET", "/api/journal").get("events", [])
-    return {"events": events[:_limite(args, 30)]}
-
-
 def suggestions(args):
     return _ok("GET", "/api/suggestions", _sans_vide({"media": args.get("media")}))
 
@@ -440,9 +333,9 @@ def appel_api(args):
     if endpoint is None:  # route inconnue : on n'exécute rien (aucune garde fiable)
         raise OutilErreur(f"Route inconnue : {method} {path}.")
     if endpoint in _ENDPOINTS_INTERDITS:
-        raise OutilErreur("Le connecteur Claude se gère dans Réglages, pas depuis Claude.")
+        raise OutilErreur("Le connecteur Claude se gère dans Paramètres → Claude (MCP), pas depuis Claude.")
     sensible = method == "DELETE" or (method != "GET" and (
-        endpoint in _ENDPOINTS_SENSIBLES or endpoint.split(".")[0] in _BLUEPRINTS_SENSIBLES))
+        endpoint in _ENDPOINTS_SENSIBLES or re.split(r"[._]", endpoint)[0] in _BLUEPRINTS_SENSIBLES))
     if sensible and not _confirme(args):
         return {"apercu": f"{method} {path} est une action sensible. Relance avec "
                           "confirm=\"OUI\" après accord de Noë."}
@@ -454,18 +347,6 @@ def appel_api(args):
                 "conseil": "Réponse trop longue : filtre avec « requete » ou utilise "
                            "un outil dédié (lister_bibliotheque…)."}
     return {"statut": status, "reponse": data}
-
-
-def mettre_a_jour_site(args):
-    version = _ok("GET", "/api/version")
-    if not _confirme(args):
-        return {"apercu": "Récupérerait la dernière version GitHub puis redémarrerait "
-                          "le site (~10 s, données intactes). Relance avec "
-                          "confirm=\"OUI\" après accord de Noë.",
-                "version_actuelle": version.get("version"),
-                "dernier_changement": version.get("message")}
-    # Journalisée par la route elle-même, après coup (lancée / échec), au nom « mcp ».
-    return _ok("POST", "/api/update")
 
 
 # ── Catalogue (nom → description, schéma, fonction) ──────────────────────────
@@ -482,15 +363,6 @@ _CONFIRM = {"type": "string", "description": "Mettre \"OUI\" pour appliquer. "
             "Sinon, simple aperçu. Toujours demander l'accord de Noë avant."}
 
 TOOLS = {
-    "etat_du_site": (
-        "État de cinéthèque : version installée, dernier changement, heure de "
-        "démarrage, clé TMDB configurée, taille de la bibliothèque.",
-        _schema(), etat_du_site),
-    "verifier_site": (
-        "Teste le site en direct : ouvre chaque écran et API principal (bibliothèque, "
-        "listes, stats, découverte, recherche TMDB…) et renvoie statut + temps de "
-        "réponse de chacun. Lecture seule, sûr.",
-        _schema(), verifier_site),
     "chercher": (
         "Recherche un film ou une série sur TMDB (indique s'il est déjà dans la "
         "bibliothèque). Donne le tmdb_id nécessaire pour ajouter_titre.",
@@ -566,8 +438,6 @@ TOOLS = {
                                  ["liste_id", "titre_id"]), retirer_de_liste),
     "statistiques": ("Statistiques de visionnage (temps, genres, compteurs…).",
                      _schema(), statistiques),
-    "journal": ("Historique des derniers visionnages, du plus récent au plus ancien.",
-                _schema({"limite": _LIMITE}), journal),
     "suggestions": ("Suggestions personnalisées à partir des goûts de la bibliothèque.",
                     _schema({"media": {"type": "string", "enum": ["all", "movie", "tv"]}}),
                     suggestions),
@@ -597,39 +467,88 @@ TOOLS = {
                  "requete": {"type": "object", "description": "Paramètres d'URL."},
                  "corps": {"type": "object", "description": "Corps JSON."},
                  "confirm": _CONFIRM}, ["chemin"]), appel_api),
-    "mettre_a_jour_site": (
-        "Met à jour cinéthèque depuis GitHub puis redémarre le site (données "
-        "intactes). SÉCURITÉ : n'agit QUE si confirm vaut \"OUI\" ; sinon aperçu "
-        "(version actuelle). Toujours demander l'accord de Noë avant.",
-        _schema({"confirm": _CONFIRM}), mettre_a_jour_site),
 }
 
 
-# Indications MCP (annotations) : le client peut laisser passer les lectures
-# et demander l'accord de Noë pour le reste — une vraie barrière, là où
-# confirm est rempli par le modèle lui-même.
-LECTURE_SEULE = {"etat_du_site", "verifier_site", "chercher", "lister_bibliotheque",
-                 "voir_titre", "apercu_tmdb", "lister_listes", "voir_liste",
-                 "statistiques", "journal", "suggestions", "decouvrir", "sorties_a_venir"}
-_DESTRUCTIFS = {"supprimer_titre", "retirer_de_liste", "modifier_titre", "marquer_episodes",
-                "appel_api", "mettre_a_jour_site"}
-_IDEMPOTENTS = {"ajouter_titre", "modifier_titre", "supprimer_titre", "creer_alerte",
-                "ajouter_a_liste", "retirer_de_liste"}
-_MONDE_OUVERT = {"verifier_site", "chercher", "apercu_tmdb", "ajouter_titre", "creer_alerte",
-                 "suggestions", "decouvrir", "sorties_a_venir", "appel_api",
-                 "mettre_a_jour_site"}  # TMDB, GitHub
+# Ce que fait chaque outil, pour Paramètres → Claude (MCP) : lire, modifier ou
+# supprimer (appel_api peut tout faire : « supprimer », et il refuse un DELETE
+# sans confirm="OUI"). Le titre est ce que Noë lit dans cette liste.
+GENRES = {
+    "chercher": ("lire", "Chercher un film ou une série sur TMDB"),
+    "lister_bibliotheque": ("lire", "Lire la bibliothèque"),
+    "voir_titre": ("lire", "Voir la fiche d'un titre"),
+    "apercu_tmdb": ("lire", "Voir une fiche TMDB sans l'ajouter"),
+    "lister_listes": ("lire", "Lire les listes"),
+    "voir_liste": ("lire", "Voir le contenu d'une liste"),
+    "statistiques": ("lire", "Lire les statistiques"),
+    "suggestions": ("lire", "Proposer des suggestions"),
+    "decouvrir": ("lire", "Explorer TMDB"),
+    "sorties_a_venir": ("lire", "Voir les sorties à venir"),
+    "ajouter_titre": ("modifier", "Ajouter un titre"),
+    "modifier_titre": ("modifier", "Changer le statut ou le favori d'un titre"),
+    "enregistrer_visionnage": ("modifier", "Enregistrer un visionnage"),
+    "marquer_episodes": ("modifier", "Marquer des épisodes vus"),
+    "creer_alerte": ("modifier", "Créer une alerte de sortie"),
+    "creer_liste": ("modifier", "Créer une liste"),
+    "ajouter_a_liste": ("modifier", "Ajouter un titre à une liste"),
+    "retirer_de_liste": ("modifier", "Retirer un titre d'une liste"),
+    "reparer_donnees": ("modifier", "Réparer les données, après ton accord"),
+    "supprimer_titre": ("supprimer", "Supprimer un titre, après ton accord"),
+    "appel_api": ("supprimer", "Appeler n'importe quelle adresse du site (suppression après ton accord)"),
+}
+LECTURE_SEULE = {nom for nom, (genre, _t) in GENRES.items() if genre == "lire"}
 
 
-def _annotations(nom):
-    lecture = nom in LECTURE_SEULE
-    return {"readOnlyHint": lecture,
-            "destructiveHint": not lecture and nom in _DESTRUCTIFS,
-            "idempotentHint": lecture or nom in _IDEMPOTENTS,
-            "openWorldHint": nom in _MONDE_OUVERT}
+def _abrege(nom, args):
+    """Arguments d'un outil pour le journal d'audit (jamais un corps d'appel_api :
+    il peut contenir un mot de passe ou une clé)."""
+    if nom == "appel_api":
+        return f"{args.get('methode', 'GET')} {args.get('chemin', '')}"
+    return json.dumps({k: v for k, v in args.items() if k != "confirm"},
+                      ensure_ascii=False, default=str)[:200]
 
 
-def catalogue():
-    """Liste MCP ``tools/list`` (calculée une fois, le catalogue est figé)."""
-    return [{"name": nom, "description": desc, "inputSchema": schema,
-             "annotations": _annotations(nom)}
-            for nom, (desc, schema, _fn) in TOOLS.items()]
+def _tracer(nom, args, erreur=False):
+    """Trace de ce que Claude a fait (réussi ou non), au nom « mcp »."""
+    if nom not in LECTURE_SEULE:
+        db.rollback_open()
+        db.audit("mcp_outil", acteur="mcp", cible=nom,
+                 detail=_abrege(nom, args) + (" → erreur" if erreur else ""))
+
+
+def _emballer(nom, fonction):
+    """L'outil tel que le kit l'appelle (f(**arguments)) : au nom de la personne
+    connectée à Claude, sur SA bibliothèque, avec le journal d'audit d'avant."""
+    def outil(**args):
+        u = g.get("_pk_u") if has_request_context() else None
+        if u is not None:
+            compte = auth.compte_par_email(u.email)
+            if compte is None:
+                raise OutilErreur("Ce compte n'a pas accès à Ciné.")
+            g.mcp_compte_id = compte["id"]
+        try:
+            resultat = fonction(args)
+        except OutilErreur:
+            _tracer(nom, args, erreur=True)
+            raise
+        except (KeyError, ValueError, TypeError) as exc:
+            _tracer(nom, args, erreur=True)
+            raise OutilErreur(f"Paramètre manquant ou invalide : {exc}") from None
+        except Exception:
+            db.rollback_open()
+            _tracer(nom, args, erreur=True)
+            raise
+        if not (isinstance(resultat, dict) and "apercu" in resultat):   # un aperçu n'a rien écrit
+            _tracer(nom, args)
+        return resultat
+    outil.__name__ = nom
+    return outil
+
+
+def declarer(kit):
+    """Déclare chaque outil au kit, avec le même nom, la même description et les
+    mêmes paramètres qu'avant."""
+    for nom, (description, schema, fonction) in TOOLS.items():
+        genre, titre = GENRES[nom]
+        kit.outil(nom, description, schema.get("properties") or {}, schema.get("required") or [],
+                  genre=genre, titre=titre)(_emballer(nom, fonction))

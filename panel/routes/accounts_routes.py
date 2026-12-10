@@ -1,18 +1,21 @@
-"""Gestion des comptes / profils + impersonation (« voir en tant que »).
+"""Personnes et « voir en tant que » (admins seulement).
 
-La connexion est faite par la passerelle Authentik : plus de mot de passe ici. Les comptes restent ceux du site, retrouvés par e-mail.
+Qui peut entrer sur Ciné se règle dans Authentik (le hub). Ici :
 
-Sur un site « perso » (account_management=off), l'écran est un écran **Profils**
-(voir + « se mettre à leur place »). Sur un site « géré » (hub), c'est la
-gestion complète (valider / refuser / bloquer / supprimer).
+- ``GET /api/comptes`` : les personnes qui utilisent Ciné, chacune avec SA
+  bibliothèque (comptes de Ciné, retrouvés par e-mail), complétées par ce que la
+  Passerelle en sait (``kit.comptes()`` : nom, admin, peut encore entrer) ;
+- « voir en tant que » : un admin regarde Ciné comme une autre personne le voit.
+
+Aucun compte n'est supprimé ni modifié ici : ce qui ne sert plus reste dans la base.
 """
 import time
 
-from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, jsonify, session
 
 import auth
 import db
-from permissions import has_capability, require_capability
+import passerelle
 
 bp = Blueprint("accounts", __name__)
 
@@ -21,170 +24,47 @@ def _fmt(ts):
     return time.strftime("%d/%m/%Y", time.localtime(ts)) if ts else None
 
 
-def _row_to_view(r):
-    return {"id": r["id"], "email": r["email"], "role": r["role"], "etat": r["etat"],
-            "cree": _fmt(r["cree"]),
-            "derniere_cnx": _fmt(r["derniere_cnx"])}
-
-
-def _guard_manage():
-    """Accès à la vue comptes/profils : au moins une capability comptes/profils."""
-    return has_capability("account_management") or has_capability("profiles")
-
-
-# ── Écran (page) ─────────────────────────────────────────────────────────────
-@bp.get("/parametres/comptes")
-@auth.super_admin_required
-def comptes_page():
-    if not _guard_manage():
-        return redirect(url_for("pages.index"))
-    rows = db.q("SELECT * FROM comptes ORDER BY "
-                "CASE etat WHEN 'pending' THEN 0 ELSE 1 END, id")
-    pending = [_row_to_view(r) for r in rows if r["etat"] == "pending"]
-    membres = [_row_to_view(r) for r in rows if r["etat"] != "pending"]
-    return render_template("comptes.html", pending=pending, membres=membres,
-                           gere=has_capability("account_management"),
-                           peut_profils=has_capability("profiles"),
-                           base_admin=auth.is_base_admin())
-
-
-# ── API : liste ──────────────────────────────────────────────────────────────
 @bp.get("/api/comptes")
 @auth.super_admin_required
 def api_comptes():
-    rows = db.q("SELECT * FROM comptes ORDER BY id")
-    return jsonify(comptes=[_row_to_view(r) for r in rows])
+    connus = {c["id"]: c for c in (passerelle.kit.comptes() if passerelle.kit else [])}
+    admins = passerelle.admins()
+    reel = auth.compte_reel()
+    lignes = db.q("SELECT c.*, (SELECT COUNT(*) FROM titres t WHERE t.compte_id = c.id) AS nb_titres "
+                  "FROM comptes c ORDER BY c.id")
+    out = []
+    for r in lignes:
+        email = (r["email"] or "").lower()
+        p = connus.get(email)
+        out.append({"id": r["id"], "email": r["email"], "nom": (p or {}).get("nom") or "",
+                    "admin": email in admins, "moi": bool(reel and reel["id"] == r["id"]),
+                    "passerelle": p is not None, "titres": r["nb_titres"],
+                    "cree": _fmt(r["cree"]), "derniere_visite": _fmt(r["derniere_cnx"])})
+    return jsonify(comptes=out, passerelle_connue=bool(connus),
+                   en_tant_que=auth.compte_courant_id() if auth.impersonation_active() else None)
 
 
-# ── API : transitions d'état (site géré) ────────────────────────────────────
-def _set_etat(compte_id, etat, champ_ts=None):
-    now = int(time.time())
-    if champ_ts:
-        db.run(f"UPDATE comptes SET etat=?, {champ_ts}=? WHERE id=?", (etat, now, compte_id))
-    else:
-        db.run("UPDATE comptes SET etat=? WHERE id=?", (etat, compte_id))
-
-
-@bp.post("/api/comptes/<int:compte_id>/valider")
-@require_capability("account_management")
-def valider(compte_id):
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    _set_etat(compte_id, "actif", "valide")
-    db.ensure_system_lists(compte_id)
-    db.audit("valider_compte", acteur=_acteur(), cible=c["email"])
-    return jsonify(ok=True)
-
-
-@bp.post("/api/comptes/<int:compte_id>/refuser")
-@require_capability("account_management")
-def refuser(compte_id):
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    if c["role"] == "super_admin":
-        return jsonify(error="On ne refuse pas un super-admin."), 400
-    _set_etat(compte_id, "refused")
-    db.audit("refuser_compte", acteur=_acteur(), cible=c["email"])
-    return jsonify(ok=True)
-
-
-@bp.post("/api/comptes/<int:compte_id>/bloquer")
-@require_capability("account_management")
-def bloquer(compte_id):
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    if c["role"] == "super_admin":
-        return jsonify(error="On ne bloque pas un super-admin."), 400
-    _set_etat(compte_id, "bloque", "bloque")
-    db.audit("bloquer_compte", acteur=_acteur(), cible=c["email"])
-    return jsonify(ok=True)
-
-
-@bp.post("/api/comptes/<int:compte_id>/debloquer")
-@require_capability("account_management")
-def debloquer(compte_id):
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    _set_etat(compte_id, "actif")
-    db.audit("debloquer_compte", acteur=_acteur(), cible=c["email"])
-    return jsonify(ok=True)
-
-
-@bp.delete("/api/comptes/<int:compte_id>")
-@require_capability("account_management")
-def supprimer(compte_id):
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    if c["role"] == "super_admin" and _compter_super_admins() <= 1:
-        return jsonify(error="Le dernier super-admin est indestructible."), 400
-    # Contenu supprimé explicitement (le reste suit par titre_id) : une base
-    # migrée depuis la v1 n'a pas de ON DELETE CASCADE sur compte_id, et le
-    # DELETE du compte seul y échouait (erreur 500).
-    conn = db.connect()
-    with conn:
-        conn.execute("DELETE FROM titres WHERE compte_id=?", (compte_id,))
-        conn.execute("DELETE FROM listes WHERE compte_id=?", (compte_id,))
-        conn.execute("DELETE FROM comptes WHERE id=?", (compte_id,))
-    db.audit("supprimer_compte", acteur=_acteur(), cible=c["email"])
-    return jsonify(ok=True)
-
-
-# ── API : rôle (super-admin) — réservé au compte de base ─────────────────────
-@bp.post("/api/comptes/<int:compte_id>/role")
-def changer_role(compte_id):
-    if not auth.is_base_admin() or auth.impersonation_active():
-        return jsonify(error="Réservé au compte administrateur de base."), 403
-    role = (request.get_json(silent=True) or {}).get("role")
-    if role not in ("membre", "super_admin"):
-        return jsonify(error="Rôle invalide"), 400
-    c = auth.get_compte(compte_id)
-    if not c:
-        return jsonify(error="Compte introuvable"), 404
-    if c["role"] == "super_admin" and role == "membre" and _compter_super_admins() <= 1:
-        return jsonify(error="Le dernier super-admin est indestructible."), 400
-    db.run("UPDATE comptes SET role=? WHERE id=?", (role, compte_id))
-    db.audit("changer_role", acteur=_acteur(), cible=c["email"], detail=role)
-    return jsonify(ok=True)
-
-
-# ── API : impersonation « voir en tant que » ─────────────────────────────────
+# ── « voir en tant que » ─────────────────────────────────────────────────────
 @bp.post("/api/comptes/<int:compte_id>/impersonate")
-@require_capability("profiles")
+@auth.super_admin_required
 def impersonate(compte_id):
     if auth.impersonation_active():
-        return jsonify(error="Impersonation déjà active."), 400
+        return jsonify(error="Tu regardes déjà en tant qu'une autre personne."), 400
     cible = auth.get_compte(compte_id)
-    if not cible or cible["etat"] != "actif":
-        return jsonify(error="Compte cible invalide."), 400
-    if cible["role"] == "super_admin":
-        return jsonify(error="On n'impersonne pas un super-admin."), 400
+    if not auth._cible_permise(cible):
+        return jsonify(error="Impossible de voir en tant que cette personne."), 400
     session["impersonator_id"] = auth.compte_reel()["id"]
     session["compte_id"] = cible["id"]
-    db.audit("impersonate_start", acteur=_acteur(), cible=cible["email"])
+    db.audit("impersonate_start", acteur=auth.acteur(), cible=cible["email"])
     return jsonify(ok=True)
 
 
 @bp.post("/api/impersonate/stop")
 def impersonate_stop():
     if not session.get("impersonator_id"):
-        return jsonify(error="Aucune impersonation active."), 400
+        return jsonify(error="Aucun « voir en tant que » en cours."), 400
     cible = auth.get_compte(session.get("compte_id"))
     session.pop("impersonator_id", None)
     session.pop("compte_id", None)
-    db.audit("impersonate_stop", acteur=_acteur(), cible=cible["email"] if cible else None)
+    db.audit("impersonate_stop", acteur=auth.acteur(), cible=cible["email"] if cible else None)
     return jsonify(ok=True)
-
-
-# ── helpers ──────────────────────────────────────────────────────────────────
-def _acteur():
-    return auth.acteur()
-
-
-def _compter_super_admins():
-    r = db.q1("SELECT COUNT(*) AS n FROM comptes WHERE role='super_admin'")
-    return r["n"] if r else 0

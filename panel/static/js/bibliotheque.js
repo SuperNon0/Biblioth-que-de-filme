@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Bibliothèque : puces avec compteurs et tri (B1), grille,
+   Ciné — Bibliothèque : puces avec compteurs et tri (B1), grille,
    liste ou rangées par statut (B2, B3), sélection multiple par appui long
    (B4), recherche instantanée + TMDB + acteurs (B5). Aussi : « Que
    regarder ? » (au hasard) et l'ajout manuel d'un titre absent de TMDB.
@@ -477,7 +477,9 @@ $("#bib-q")?.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ""; Biblio.q = ""; rendreBib(); chercherExtBib(); }
 });
 $("#bib-roulette")?.addEventListener("click", () => ouvrirRoulette("library"));
-$("#bib-manuel")?.addEventListener("click", () => ajoutManuel());
+$("#bib-plus")?.addEventListener("click", (e) => Encre.menu(e.currentTarget, [
+  { icone: "edit", texte: "Ajouter un titre absent de TMDB", action: () => ajoutManuel() },
+], { titre: "Bibliothèque" }));
 $("#bib-choisir")?.addEventListener("click", () => {
   if (Biblio.choix && Biblio._sel) Couches.fermer(Biblio._sel.couche);
   else entrerSelection();

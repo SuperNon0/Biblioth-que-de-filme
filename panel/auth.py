@@ -1,64 +1,84 @@
-"""Identité et comptes de cinéthèque, derrière la passerelle Authentik.
+"""Identité et comptes de Ciné, derrière la Passerelle (Authentik).
 
-Qui est connecté ? **Uniquement** ``passerelle_auth.utilisateur()`` (kit de la
-passerelle, copié tel quel) : il ne croit les en-têtes ``X-Authentik-*`` que si
-``X-Passerelle-Cle`` vaut ``PASSERELLE_CLE``. Plus de page de connexion, plus
-de mot de passe propre au site : Authentik connecte la personne
-avant qu'elle n'arrive ici.
+Qui est connecté ? **Uniquement** le kit (``kit.utilisateur()``, qui s'appuie
+sur ``passerelle_auth``) : il ne croit les en-têtes ``X-Authentik-*`` que si
+``X-Passerelle-Cle`` est une clé acceptée (celle de ``site.json``, sinon
+``PASSERELLE_CLE``). Pas de page de connexion, pas de mot de passe.
 
-Le site garde SA table ``comptes`` (rôles, état, données cloisonnées par
-``compte_id``). La personne y est retrouvée **par e-mail, en minuscules**, à
-chaque visite ; sur un site « perso » (``cap_account_management=off``), un
-e-mail inconnu crée tout seul un compte ``actif`` (modèle exemple_comptes.py).
-Les rôles restent ceux du site (``super_admin`` / ``membre``) ; qui peut ENTRER
-se règle dans le hub (« Réservé à certains groupes »).
+Qui peut entrer : Authentik (réglé dans le hub). Admin : le groupe
+« authentik Admins » (``kit.est_admin()``). Les anciens rôles de Ciné
+(``super_admin`` / ``membre``) et états (``pending``, ``bloque``…) restent dans
+la base mais ne décident plus rien.
 
-Appels internes : les outils du connecteur Claude (MCP) rejouent les routes
-``/api/*`` dans le processus (client de test Flask). Ils se présentent avec un
-jeton tiré au hasard au démarrage (``INTERNE``), qui ne quitte jamais le
-processus, et l'id du compte au nom duquel ils agissent.
+Ce qui ne change pas : chaque personne a SA bibliothèque. Son compte Ciné est
+retrouvé **par e-mail, en minuscules**, et créé à sa première visite. Toutes les
+données métier sont cloisonnées par ``compte_courant_id()`` (« voir en tant
+que » compris) et les écritures gardées par ``_owns()``.
 
-La session Flask ne sert plus qu'au « voir en tant que » (impersonation) : elle
-ne suffit jamais à être reconnu, il faut aussi l'identité de la passerelle.
+Appels internes : les outils Claude (MCP) et l'action BotPanel « Marquer vu »
+rejouent les routes ``/api/*`` dans le processus (client de test Flask). Ils
+portent un jeton tiré au hasard au démarrage (``INTERNE``), qui ne quitte jamais
+le processus, et l'id du compte au nom duquel ils agissent ; ils passent la
+garde du kit comme la personne concernée (``entetes_internes``).
 """
 import hmac
 import secrets
 import time
 from functools import wraps
 
-from flask import (current_app, g, jsonify, redirect, render_template, request,
-                   session, url_for)
+from flask import g, has_request_context, jsonify, redirect, request, session
 
 import db
 import passerelle_auth as pa
 
-# Jeton des appels internes (outils MCP) : aléatoire, propre à ce processus.
+# Jeton des appels internes (outils MCP, action BotPanel) : aléatoire, propre à ce processus.
 INTERNE = secrets.token_urlsafe(32)
 ENTETE_INTERNE = "X-Cinetheque-Interne"
 ENTETE_COMPTE = "X-Cinetheque-Compte"
 ENTETE_MCP = "X-Cinetheque-Mcp"
 
-
-def _cfg():
-    return current_app.config["APP_CONFIG"]
+_kit = None
 
 
-def access_managed():
-    """True = site « géré » (comptes validés) ; False = site « perso » (auto-actif)."""
-    import permissions
-    return permissions.capability_level("account_management") != "off"
+def brancher(kit):
+    """Appelé par app.py une fois le kit créé."""
+    global _kit
+    _kit = kit
 
 
 # ── Identité ─────────────────────────────────────────────────────────────────
 def appel_interne():
-    """Vrai si la requête vient du site lui-même (outil MCP), jamais du réseau."""
+    """Vrai si la requête vient du site lui-même (outil MCP, action), jamais du réseau."""
+    if not has_request_context():
+        return False
     recu = request.headers.get(ENTETE_INTERNE, "")
     return bool(recu) and hmac.compare_digest(recu.encode(), INTERNE.encode())
 
 
 def utilisateur():
-    """La personne vue par la passerelle (nom, e-mail, groupes), ou None."""
-    return pa.utilisateur()
+    """La personne vue par le kit (nom, e-mail, groupes), ou None."""
+    if _kit is None or not has_request_context():
+        return None
+    return _kit.utilisateur()
+
+
+def est_admin_kit():
+    """La personne de la requête est admin d'Authentik (groupe des admins)."""
+    return bool(_kit is not None and has_request_context() and _kit.est_admin())
+
+
+def entetes_internes(compte, groupes=None):
+    """En-têtes d'un appel interne au nom de ``compte`` : le jeton du processus,
+    et l'identité que la garde du kit attend (clé acceptée + e-mail)."""
+    cles = pa.cles_acceptees()
+    email = (compte["email"] or "") if compte else ""
+    if groupes is None:
+        import passerelle
+        groupes = [_kit.groupe_admins()] if (_kit is not None and email.lower() in passerelle.admins()) else []
+    return {"X-Cinetheque": "1", ENTETE_INTERNE: INTERNE, ENTETE_COMPTE: str(compte["id"]),
+            "X-Passerelle-Cle": cles[0] if cles else "",
+            "X-Authentik-Email": email or "interne@cine", "X-Authentik-Username": email or "interne",
+            "X-Authentik-Groups": "|".join(groupes)}
 
 
 def get_compte(compte_id):
@@ -67,29 +87,22 @@ def get_compte(compte_id):
     return db.q1("SELECT * FROM comptes WHERE id = ?", (compte_id,))
 
 
-def compte_par_email(email, creer=True, admin_passerelle=False):
-    """Compte de cet e-mail (minuscules). Créé s'il manque sur un site « perso ».
-
-    Le premier compte d'une installation neuve (aucun super-admin) devient
-    super-admin s'il est admin de la passerelle ou s'il porte ``superadmin_email``.
-    """
+def compte_par_email(email, creer=True):
+    """Compte de cet e-mail (minuscules), créé à la première visite (état « actif »)."""
     email = (email or "").strip().lower()
     if not email:
         return None
     c = db.q1("SELECT * FROM comptes WHERE email = ?", (email,))
-    if c is not None or not creer or access_managed():
+    if c is not None or not creer:
         return c
     now = int(time.time())
-    voulu = (_cfg().get("superadmin_email") or "").strip().lower()
-    aucun_admin = db.q1("SELECT 1 FROM comptes WHERE role='super_admin'") is None
-    role = "super_admin" if aucun_admin and (admin_passerelle or email == voulu) else "membre"
     try:
         cid = db.run("INSERT INTO comptes (email, role, etat, cree, valide) "
-                     "VALUES (?, ?, 'actif', ?, ?)", (email, role, now, now))
+                     "VALUES (?, 'membre', 'actif', ?, ?)", (email, now, now))
     except Exception:  # noqa: BLE001 - créé au même instant par une autre requête
         return db.q1("SELECT * FROM comptes WHERE email = ?", (email,))
     db.ensure_system_lists(cid)
-    db.audit("compte_auto_cree", acteur=email, cible=email, detail=role)
+    db.audit("compte_auto_cree", acteur=email, cible=email)
     return get_compte(cid)
 
 
@@ -102,6 +115,8 @@ def _noter_visite(c):
 
 def compte_reel():
     """Compte de la personne qui fait la requête (sans « voir en tant que »)."""
+    if not has_request_context():
+        return None
     if "compte_reel" in g:
         return g.compte_reel
     c = None
@@ -111,12 +126,25 @@ def compte_reel():
         except ValueError:
             c = None
     else:
-        u = pa.utilisateur()
+        u = utilisateur()
         if u is not None:
-            c = compte_par_email(u.email, admin_passerelle=u.admin)
+            c = compte_par_email(u.email)
             _noter_visite(c)
     g.compte_reel = c
     return c
+
+
+def is_super_admin():
+    """La personne réellement connectée est admin (groupe Authentik des admins)."""
+    return bool(compte_reel() is not None and est_admin_kit())
+
+
+def _cible_permise(cible):
+    """« Voir en tant que » : jamais soi-même, jamais un autre admin."""
+    import passerelle
+    reel = compte_reel()
+    return bool(cible and reel and cible["id"] != reel["id"]
+                and (cible["email"] or "").lower() not in passerelle.admins())
 
 
 def current_compte():
@@ -125,11 +153,11 @@ def current_compte():
         return g.compte
     reel = compte_reel()
     c = reel
-    imp = session.get("impersonator_id")
+    imp = session.get("impersonator_id") if has_request_context() and not appel_interne() else None
     if imp:
-        if reel and imp == reel["id"] and reel["role"] == "super_admin" and reel["etat"] == "actif":
+        if reel and imp == reel["id"] and is_super_admin():
             cible = get_compte(session.get("compte_id"))
-            if cible and cible["etat"] == "actif" and cible["role"] != "super_admin":
+            if _cible_permise(cible):
                 c = cible
             else:
                 session.pop("impersonator_id", None)
@@ -151,26 +179,24 @@ def impersonation_active():
     return bool(reel and c and reel["id"] != c["id"])
 
 
-def is_super_admin():
-    """Rôle réel (celui de l'impersonateur pendant un « voir en tant que »)."""
-    c = compte_reel()
-    return bool(c and c["role"] == "super_admin" and c["etat"] == "actif")
-
-
 def base_admin_row():
-    """Super-admin « de base » : le plus ancien super-admin actif (Noë)."""
-    return db.q1("SELECT * FROM comptes WHERE role='super_admin' AND etat='actif' "
-                 "ORDER BY id LIMIT 1")
-
-
-def is_base_admin():
-    c, base = compte_reel(), base_admin_row()
-    return bool(c and base and c["id"] == base["id"])
+    """Compte de base (Noë) : le plus ancien compte d'un admin d'Authentik connu,
+    sinon le plus ancien ancien super-admin."""
+    import passerelle
+    emails = passerelle.admins()
+    if emails:
+        marques = ",".join("?" for _ in emails)
+        row = db.q1(f"SELECT * FROM comptes WHERE lower(email) IN ({marques}) ORDER BY id LIMIT 1",
+                    tuple(emails))
+        if row:
+            return row
+    return db.q1("SELECT * FROM comptes WHERE role='super_admin' ORDER BY id LIMIT 1") \
+        or db.q1("SELECT * FROM comptes ORDER BY id LIMIT 1")
 
 
 def acteur():
-    """Auteur réel d'une action pour le journal d'audit : « mcp » pour le
-    connecteur Claude, sinon l'e-mail du compte réel."""
+    """Auteur réel d'une action pour le journal d'audit : « mcp » pour Claude,
+    sinon l'e-mail du compte réel."""
     if appel_interne() and request.headers.get(ENTETE_MCP) == "1":
         return "mcp"
     c = compte_reel()
@@ -178,25 +204,20 @@ def acteur():
 
 
 # ── Refus ────────────────────────────────────────────────────────────────────
-def _refus_connexion():
-    """Personne sans identité de la passerelle (accès direct, en-têtes forgés…)."""
+def _refus(code, texte):
     if request.path.startswith("/api/"):
-        return jsonify(error="Connexion requise."), 401
-    return render_template("connexion.html"), 401
+        return jsonify(ok=False, error=texte, erreur=texte), code
+    if code == 401:
+        return _kit._page("Connexion requise", texte, 401)
+    return redirect("/")
 
 
 # ── Décorateurs ──────────────────────────────────────────────────────────────
 def login_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        c = current_compte()
-        if c is None and compte_reel() is None and not appel_interne() \
-                and pa.utilisateur() is None:
-            return _refus_connexion()
-        if c is None or c["etat"] != "actif":
-            if request.path.startswith("/api/"):
-                return jsonify(error="Compte inactif ou en attente."), 403
-            return redirect(url_for("auth.gateway"))
+        if current_compte() is None:
+            return _refus(401, "Passe par la Passerelle pour ouvrir ce site.")
         return view(*args, **kwargs)
     return wrapper
 
@@ -205,14 +226,11 @@ def super_admin_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
         if compte_reel() is None:
-            if pa.utilisateur() is None and not appel_interne():
-                return _refus_connexion()
-            if request.path.startswith("/api/"):
-                return jsonify(error="Compte inactif ou en attente."), 403
-            return redirect(url_for("auth.gateway"))
+            return _refus(401, "Passe par la Passerelle pour ouvrir ce site.")
         if not is_super_admin():
-            if request.path.startswith("/api/"):
-                return jsonify(error="Réservé au super-admin"), 403
-            return redirect(url_for("pages.index"))
+            return _refus(403, "Réservé aux administrateurs.")
         return view(*args, **kwargs)
     return wrapper
+
+
+admin_required = super_admin_required

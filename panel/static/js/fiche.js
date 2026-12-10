@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — fiche d'un film ou d'une série, et page d'une personne.
+   Ciné — fiche d'un film ou d'une série, et page d'une personne.
    En-tête flouté qui se colle en haut (F1), barre d'actions collée en bas
    (F2), onglets Épisodes / Infos / Casting / Où regarder (F3), mes
    plateformes d'abord (F4), historique du titre (F5), résumé replié et

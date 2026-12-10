@@ -1,0 +1,50 @@
+[
+  {
+    "version": "31.0.0",
+    "date": "2026-12-10",
+    "titre": "Ciné rejoint le panel de la Passerelle",
+    "points": [
+      "Ciné prend la charte commune de tous les sites de Noë (Encre) : même apparence, partagée par tous les sites.",
+      "La page Paramètres est la page commune : Apparence, Mon compte, Mes données, Mise à jour, Journal, Claude et BotPanel.",
+      "La mise à jour, les sauvegardes et le retour en arrière passent par l'agent du panel.",
+      "Les notifications passent par la Passerelle, avec un bouton « Marquer vu » sur les nouveaux épisodes.",
+      "Qui peut entrer se règle dans Authentik ; chaque personne garde sa propre bibliothèque.",
+      "Claude garde les mêmes outils ; l'outil commun « site » remplace l'état, la vérification et la mise à jour."
+    ]
+  },
+  {
+    "version": "30.0.0",
+    "date": "2026-12-04",
+    "titre": "Connexion par la Passerelle",
+    "points": [
+      "Ciné passe derrière la Passerelle (Authentik), sur cine.super-nono.cc.",
+      "Plus de mot de passe propre au site.",
+      "Nouveau connecteur Claude, sur /api/mcp."
+    ]
+  },
+  {
+    "version": "29.1.0",
+    "date": "2026-11-03",
+    "titre": "Icône d'app à la couleur d'accent",
+    "points": [
+      "L'icône de l'écran d'accueil prend la couleur d'accent, en plein cadre."
+    ]
+  },
+  {
+    "version": "29.0.0",
+    "date": "2026-11-03",
+    "titre": "Refonte du design",
+    "points": [
+      "Nouvelle interface « encre », avec une couleur d'accent au choix.",
+      "Préférences d'affichage par compte, « Annuler » après chaque action, listes dans l'ordre."
+    ]
+  },
+  {
+    "version": "28.0.0",
+    "date": "2026-10-29",
+    "titre": "Vérification intégrale",
+    "points": [
+      "Le site entier a été vérifié et corrigé, écran par écran."
+    ]
+  }
+]

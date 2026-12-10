@@ -1,7 +1,8 @@
 /* =========================================================================
-   cinéthèque — démarrage, chargé en dernier : historique (bouton retour),
-   préférences, première page d'après l'adresse, données de fond et
-   service worker (démarrage rapide, hors ligne).
+   Ciné — démarrage, chargé en dernier : historique (bouton retour),
+   préférences d'affichage, première page d'après l'adresse, données de fond.
+   Couleur, thème, service worker et page Paramètres : interface commune
+   (/commun/v1/commun.js), qui démarre juste après.
    ========================================================================= */
 "use strict";
 
@@ -9,7 +10,9 @@ Couches.init();
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 appliquerPrefs();
 
-{
+if (SUR_PARAMETRES) {
+  Nav.aller("parametres", { url: false });
+} else {
   const { page, sous } = lireHash();
   Nav.aller(page || "accueil", { sous });
 }
@@ -24,11 +27,6 @@ majSideListes();
 $("#imp-stop")?.addEventListener("click", (e) => occupe(e.currentTarget, async () => {
   try {
     await api("/api/impersonate/stop", { method: "POST" });
-    await purgeShell();
     location.reload();
   } catch (err) { toastErr(err); }
 }));
-
-if ("serviceWorker" in navigator) {
-  addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
-}
