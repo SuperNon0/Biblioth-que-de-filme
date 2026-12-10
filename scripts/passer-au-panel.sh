@@ -53,6 +53,8 @@ remettre() {
     trap - ERR EXIT
     [[ $code -eq 0 ]] && return 0
     echo -e "\033[1;31m[erreur]\033[0m Problème à l'étape « $ETAPE ». Je remets l'ancienne installation." >&2
+    # La nouvelle version a peut-être démarré : on l'arrête avant de remettre l'ancienne.
+    systemctl stop "$SERVICE" 2>/dev/null || true
     if [[ $BASCULE -eq 1 && -d "$ANCIEN" ]]; then
         # Les données sont dans le dossier neuf : elles reviennent dans l'ancien.
         if [[ -d "$APP_HOME/data" && ! -e "$ANCIEN/data" ]]; then mv "$APP_HOME/data" "$ANCIEN/data"; fi
