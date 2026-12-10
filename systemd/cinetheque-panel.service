@@ -1,11 +1,12 @@
 [Unit]
-Description=cinéthèque — bibliothèque de films et séries
+Description=Ciné — bibliothèque de films et séries
 After=network.target
 
 [Service]
 Type=simple
 User=cinetheque
 Group=cinetheque
+# Le site tourne depuis son dépôt git (/opt/cinetheque), mis à jour par l'agent du panel.
 WorkingDirectory=/opt/cinetheque/panel
 Environment=PANEL_CONFIG=/etc/cinetheque/config.json
 ExecStart=/usr/bin/python3 /opt/cinetheque/panel/app.py
