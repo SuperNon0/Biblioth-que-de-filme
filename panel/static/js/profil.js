@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Profil : tuiles (P1) dont le temps total avec son calcul
+   Ciné — Profil : tuiles (P1) dont le temps total avec son calcul
    dans une bulle « ? », titres vus par année de sortie (P2), temps par
    série et partage films / séries (P3), genres en français (P4), records,
    et le journal regroupé en séances, avec les doublons signalés (P5).

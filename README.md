@@ -1,265 +1,157 @@
-# cinéthèque 🎬
+# Ciné 🎬
 
 Bibliothèque personnelle de **films et séries**, auto-hébergée : enregistre ce
 que tu as vu, ce que tu veux voir, suis tes séries épisode par épisode, mesure
-le temps passé et découvre de nouveaux films.
+le temps passé et découvre de nouveaux films. (Ancien nom : cinéthèque.)
 
-**Multi-comptes à données cloisonnées** (chaque compte a SA bibliothèque)
-derrière la **passerelle Authentik** de super-nono.cc
-(https://cine.super-nono.cc), thème « encre » sombre ou clair avec une
-couleur d'accent au choix, pensé pour le téléphone comme pour l'ordinateur,
-installable en **PWA**
-(iPhone/Android). Construit avec **Python + Flask** et **SQLite**, alimenté par
-l'**API TMDB**. Aucune dépendance front (HTML/CSS/JS vanilla), aucun build.
+Ciné est un **site du panel de la Passerelle** (super-nono.cc) :
+https://cine.super-nono.cc. La connexion, l'apparence, les Paramètres communs,
+la mise à jour, la sauvegarde, les notifications et le connecteur Claude
+passent par le **kit de la Passerelle** (`panel/passerelle_kit/`). Chaque
+personne a **sa propre bibliothèque**. Construit avec **Python + Flask** et
+**SQLite**, alimenté par l'**API TMDB**. Aucune dépendance front (HTML/CSS/JS
+sans compilation).
 
 ---
 
 ## Fonctionnalités
 
-- **Comptes** : plusieurs utilisateurs, **bibliothèques cloisonnées** (chacun ne
-  voit que la sienne). Validation par le super-admin, blocage/suppression,
-  « voir en tant que » (impersonation). Voir *Auth v2* plus bas.
 - **Bibliothèque** : films et séries, statuts (Vu / À voir plus tard / En cours),
   progression des séries (« où j'en suis : S x E y »), tri par date, genre,
   année, note, alphabétique.
-- **Fiches** : durée, résumé, bande-annonce, casting, et **« Où regarder »** —
-  plateformes de streaming avec le **mode** (Abonnement / Achat / Location) ; tes
-  plateformes (réglage **Paramètres → Mes plateformes**) ressortent, les autres
-  sont grisées. Vaut pour les films **et** les séries.
-  - Films : dates de visionnage multiples + revisionnages (« ↻ ×N »).
-  - Séries : saisons dépliables, épisodes (nom, image, résumé, durée), marquage
-    Vu/Revu par épisode / saison / série entière, prochain épisode.
-- **Interface** (v29) : barre d'onglets en verre sur téléphone, menu latéral
-  et recherche partout (**Ctrl K**) sur ordinateur ; menu rapide sur chaque
-  affiche (appui, clic droit ou « ⋯ »), **« Annuler »** pendant 5 s après chaque
-  action, bulle **« ? »** à côté des réglages ; le bouton retour du téléphone
-  referme fiche, menus et feuilles. **Paramètres → Apparence** : couleur
-  d'accent (or, ambre, corail, menthe, lavande), thème, taille des affiches.
-- **Suggestions** (accueil) : grande carte **« Reprendre »** (la série en cours,
-  bouton « Marquer vu » en un geste), puis les rangées Tendances, Au cinéma,
-  Populaires, Mieux notés, « Parce que tu as aimé », sagas/chronologies, et
-  « Bientôt au cinéma » avec la cloche d'alerte.
-- **Découverte** : catalogue par genre et tri, filtres rangés dans un petit
-  menu (période, durée, note, plateforme, pays) et « Sur mes plateformes ».
-- **Futur** : agenda des sorties groupé par semaine + alertes de sortie.
-- **Listes** : « À voir plus tard » et « Favoris » par défaut, listes perso,
-  listes « dans l'ordre » (sagas) réordonnables au doigt, listes prêtes à importer.
-- **Profil** : temps total regardé (avec son calcul), titres vus par année de
-  sortie, temps par série, genres, records, et **journal** des visionnages
-  regroupés en séances (doublons signalés).
-- **Notifications** : Discord via *botpanel* (comptes super-admin uniquement ;
-  voir plus bas).
-- **PWA & rapidité** : installable sur l'écran d'accueil (icône dédiée),
-  démarrage quasi instantané (coquille en cache + cache mémoire des réponses
-  TMDB), squelettes de chargement et animations discrètes.
-- **Sauvegarde** : export/import complet des données.
+- **Fiches** : durée, résumé, bande-annonce, casting, et **« Où regarder »**
+  (Abonnement / Achat / Location) ; tes plateformes (**Paramètres → Mes
+  plateformes**) ressortent. Films : visionnages multiples. Séries : saisons
+  dépliables, épisodes, marquage par épisode / saison / série.
+- **Interface** : charte commune **Encre** de la Passerelle (couleur et thème
+  choisis une fois pour tous les sites), barre d'onglets sur téléphone, menu de
+  gauche et recherche partout (**Ctrl K**) sur ordinateur, menu rapide sur
+  chaque affiche, **« Annuler »** pendant 5 s, bulles **« ? »**.
+- **Suggestions** (accueil) : carte **« Reprendre »**, rangées Tendances, Au
+  cinéma, Populaires, « Parce que tu as aimé », sagas, « Bientôt au cinéma ».
+- **Découvrir**, **Futur** (agenda des sorties + alertes), **Listes** (dont
+  listes « dans l'ordre »), **Profil** (temps total, statistiques, journal).
+- **Plusieurs personnes** : chacune entre par Authentik et a sa bibliothèque,
+  ses listes, ses épisodes vus, ses alertes. Un admin peut « voir en tant que »
+  (Paramètres → Personnes).
+- **Notifications** Discord par BotPanel, **en passant par le hub** : nouvel
+  épisode (avec un bouton « Marquer vu »), film au cinéma, film en streaming.
+- **Mes données** : export / import (format `cine-export/1` ; les anciens
+  fichiers de cinéthèque se lisent encore).
 
 ---
 
-## Connexion et comptes (passerelle Authentik, v30)
+## Connexion et personnes
 
-- **Pas de connexion propre au site** : Authentik connecte la personne, la
-  passerelle transmet son e-mail. Le site ne le croit que si `X-Passerelle-Cle`
-  vaut `PASSERELLE_CLE` (`/etc/cinetheque/.env`), via `panel/passerelle_auth.py`
-  (kit copié tel quel).
-- **Comptes du site** retrouvés par e-mail, créés à la première visite.
-  **Rôles** du site : `super_admin` et `membre`. Le dernier super-admin est
-  indestructible.
-- **Cloisonnement** : `titres` et `listes` portent un `compte_id` ; tout le reste
-  en hérite via `titre_id`. Chaque requête filtre par `compte_courant_id()`.
-- **Voir en tant que** : un super-admin peut consulter le compte d'un membre.
-- Détails : [`docs/passerelle.md`](docs/passerelle.md).
+- **Pas de page de connexion ni de mot de passe** : Authentik connecte la
+  personne. L'identité se lit **uniquement** par le kit (`passerelle_auth`) : un
+  en-tête `X-Authentik-*` n'est cru que si `X-Passerelle-Cle` est une clé
+  acceptée (celle de `site.json` écrit par l'agent, sinon `PASSERELLE_CLE`).
+- Un **compte** du site par e-mail (en minuscules), créé à la première visite.
+  Qui peut **entrer** se règle dans le hub ; **admin** = groupe
+  « authentik Admins ».
+- **Cloisonnement** : `titres` et `listes` portent `compte_id` ; tout le reste en
+  hérite. Chaque requête filtre par `auth.compte_courant_id()`.
 
 ---
 
-## Architecture (pour lire, développer, modifier)
+## Architecture
 
 Tout le code applicatif est dans **`panel/`** :
 
 | Fichier / dossier | Rôle |
 |---|---|
-| `app.py` | Création de l'app Flask + enregistrement des blueprints. |
-| `config.py` | Chargement de la config (`PANEL_CONFIG`, défauts, clés `cf_*`/`cap_*`). |
-| `settings_store.py` | Réglages éditables à l'exécution (clé TMDB, notifs…). |
-| `passerelle_auth.py` | Kit de la passerelle (copié tel quel) : identité, jetons de machines, guichet OAuth du MCP. |
-| `auth.py` | Comptes retrouvés par e-mail, impersonation, `compte_courant_id()`, décorateurs. |
-| `permissions.py` | Capacités par site (`off` / `membre` / `super_admin`). |
-| `db.py` | SQLite par thread ; schéma `comptes`/`audit`/`app_settings` + `compte_id` ; `bootstrap_accounts()` (amorce + migration), `audit()`. |
-| `tmdb.py` | Client de l'API TMDB (urllib, sans dépendance) + cache mémoire des réponses. |
-| `routes/` | Blueprints : `pages` (dont l'icône iOS servie à la racine `/apple-touch-icon.png`), `auth_routes` (passerelle), `accounts_routes` (comptes + impersonation), `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`, `settings`, `mcp` (serveur MCP pour Claude, voir `docs/mcp.md`). |
-| `services/` | `posters` (cache local), `sync` (TMDB→base, par compte), `statistics` (par compte), `notifications`, `scheduler`, `mcp_tools` (outils du connecteur Claude). |
-| `static/` | `style.css` (jetons `:root`, thème encre, accents `data-accent`), `js/` (scripts sans compilation chargés dans l'ordre : `commun`, `cartes`, `menu`, `navigation`, `fiche`, `accueil`, `bibliotheque`, `decouvrir`, `futur`, `listes`, `profil`, `parametres`, `aide`, `demarrage` ; `comptes` pour la page Comptes), `fonts.css`, `logo.svg`, `favicon.svg`, `logo.png`, icônes d'app par couleur d'accent (`icones/<accent>-180/192/512.png` + `<accent>.svg`, générées par `scripts/generer-icones.py`), icônes historiques « or » (`apple-touch-icon.png`, `icon-*.png`), `sw.js`. Le manifeste est servi par la route `/manifest.webmanifest?a=<accent>`. |
-| `templates/` | `_base.html` (gabarit commun : accent et thème posés sur `<html>`), `_icons.html` (icônes `#i-…`), `_logo.html`, `index.html`, `connexion.html`, `comptes.html`, écrans d'accès (`demande`, `attente`, `refus`, `bloque`), `bienvenue.html`. |
+| `app.py` | App Flask, kit de la Passerelle, garde anti-CSRF, blueprints. |
+| `passerelle.py` | Branchement du kit : `Kit(...)`, sections de Paramètres, Mes données, notifications, outils Claude. |
+| `passerelle_kit/` | Kit de la Passerelle, **copié tel quel** (`passerelle_kit.py`, `passerelle_auth.py`, `cas.json`, `LISEZMOI.md`). |
+| `config.py` | Config (`PANEL_CONFIG`) et lecture du `.env` (`/etc/cinetheque/.env`). |
+| `settings_store.py` | Réglages : TMDB (réglages du kit), plateformes (base). |
+| `auth.py` | Compte par e-mail, « voir en tant que », `compte_courant_id()`, appels internes. |
+| `db.py` | SQLite, schéma, sauvegarde datée avant chaque migration. |
+| `tmdb.py` | Client de l'API TMDB. |
+| `routes/` | `pages`, `accounts_routes`, `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`, `settings`, `prefs`. |
+| `services/` | `posters`, `sync`, `statistics`, `notifications` (déclarées au kit), `scheduler`, `mcp_tools` (outils Claude), `donnees` (Mes données). |
+| `static/` | `style.css` (composants de Ciné, avec les variables d'Encre), `js/`, `icones/` (favicon, icônes d'appli), `logo.svg`, `logo.png`. |
+| `templates/` | `_base.html`, `_icons.html`, `_logo.html`, `index.html`. |
 
-**Conventions**
-
-- Langue : **français** partout (UI, docs, commits).
-- Couleurs uniquement via les variables `:root` de `style.css`.
-- Endpoints dynamiques : JSON sous `/api/*`, en `Cache-Control: no-store`.
-- Requêtes métier : toujours **cloisonner par `auth.compte_courant_id()`** et
-  garder les écritures par `_owns()`.
-- Secrets (`config.json`, `users.json`, `settings.json`, base) **jamais** commités.
-- PWA : `static/sw.js` — le nom du cache suit le fichier `VERSION` (posé par
-  le serveur) : **incrémenter `VERSION`** à chaque changement de front.
-- Jamais de `confirm()` / `alert()` / `prompt()` : `confirmer()` et `demander()`
-  de `js/commun.js` (feuille intégrée).
-- Version affichée (Paramètres → « Version installée ») : le **commit git court**
-  par défaut ; un fichier `VERSION` optionnel à la racine le remplace par un
-  numéro lisible s'il est présent.
+À la racine : `passerelle.json` (description du site pour le panel),
+`nouveautes.json` (versions, la première donne la version du site),
+`docs/idees-futures.md`.
 
 **Vérifications avant chaque commit**
 
 ```bash
 python3 -m py_compile panel/*.py panel/routes/*.py panel/services/*.py
-for f in panel/static/js/*.js panel/static/sw.js; do node --check "$f"; done
+for f in panel/static/js/*.js; do node --check "$f"; done
 bash -n install.sh scripts/*.sh proxmox/*.sh
+cd panel && python3 -m pytest tests
 ```
-
-**Déploiement**
-
-- `install.sh` — idempotent (utilisateur dédié, config, systemd, sudoers).
-- `scripts/update-panel.sh` — mise à jour GitHub (auto-remplaçante, détachée).
-- `scripts/verifier-site.sh` — vérifie le branchement derrière la passerelle (kit).
-- `proxmox/cinetheque-lxc.sh` — déploiement LXC en une commande.
 
 ---
 
 ## Installation
 
-### Proxmox — une seule commande (recommandé)
+Ciné tourne **depuis son dépôt git** : `/opt/cinetheque` est le dépôt (au compte
+`cinetheque`), les données sont dans `/opt/cinetheque/data` (hors git),
+`config.json` et `.env` dans `/etc/cinetheque`. L'**agent du panel** fait les
+mises à jour (sauvegarde avant, retour tout seul si le site ne redémarre pas).
 
-Sur l'hôte Proxmox :
+### Proxmox — une seule commande
 
 ```bash
 bash -c "$(wget -qLO - https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/proxmox/cinetheque-lxc.sh)"
 ```
 
-Crée un conteneur LXC Ubuntu, installe et démarre le site automatiquement.
-
-### Manuelle (VM ou machine Ubuntu)
+### Dans un conteneur ou une VM Ubuntu
 
 ```bash
-git clone https://github.com/SuperNon0/Biblioth-que-de-filme.git /opt/cinetheque-src
-sudo bash /opt/cinetheque-src/install.sh
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/install.sh)"
 ```
 
-Puis :
+Puis : `PASSERELLE_CLE` dans `/etc/cinetheque/.env` (hub → « Brancher un
+projet »), `systemctl restart cinetheque-panel`, le site dans le hub
+(sous-domaine `cine`), l'agent du panel dans le conteneur, et la clé TMDB dans
+**Paramètres → TMDB**.
 
-1. Hub de la passerelle → « Brancher un projet » : copie `PASSERELLE_CLE` dans
-   `/etc/cinetheque/.env` (une seule ligne), puis `systemctl restart cinetheque-panel`.
-2. Hub → ajoute le site (sous-domaine `cine`, cible `<ip>:8080`).
-3. Ouvre https://cine.super-nono.cc et renseigne ta **clé API TMDB** (gratuite)
-   dans **Paramètres**.
+### Installation d'avant le panel
+
+Une seule fois, en root dans le conteneur : `scripts/passer-au-panel.sh`
+(sauvegarde des données, dépôt cloné dans `/opt/cinetheque`, données déplacées,
+même service). Il s'arrête au premier problème et remet l'ancienne
+installation.
 
 ### Développement local
 
 ```bash
-echo "PASSERELLE_DEV_EMAIL=toi@exemple.fr" > .env   # sans passerelle, en local
-echo "PASSERELLE_DEV_ADMIN=1" >> .env
 cd panel
-pip install flask          # ou apt install python3-flask
-python3 app.py             # http://127.0.0.1:8080 avec une base ./.data
+pip install flask waitress     # ou apt install python3-flask python3-waitress
+PASSERELLE_DEV_EMAIL=toi@exemple.fr PASSERELLE_DEV_ADMIN=1 python3 app.py
 ```
 
-### Clé API TMDB
-
-Gratuite pour un usage personnel : crée un compte sur
-[themoviedb.org](https://www.themoviedb.org/), va dans Paramètres → API, copie
-la clé, colle-la dans les Paramètres du site.
+La page a besoin de l'interface commune (`/commun/v1/`) : sans agent, le kit la
+prend sur le hub (`PASSERELLE_URL_SITE` ou `PASSERELLE_HUB_URL`).
 
 ---
 
 ## Connecteur Claude (MCP)
 
-Claude peut tester et piloter le site en direct via un serveur MCP intégré,
-branché par OAuth : adresse **`https://cine.super-nono.cc/api/mcp`**, Client ID
-et secret vides. Installation pas à pas : [`docs/mcp.md`](docs/mcp.md).
+Adresse **`https://cine.super-nono.cc/api/mcp`**, Client ID et secret vides.
+Les outils de Ciné (chercher, ajouter_titre, marquer_episodes…) plus l'outil
+commun `site`. Détails : [`docs/mcp.md`](docs/mcp.md).
 
-## Notifications (Discord via botpanel)
+## Notifications
 
-cinéthèque **n'envoie rien à Discord directement**. Un planificateur
-(`services/scheduler.py`) se réveille **toutes les 6 h** et, via l'API d'un outil
-tiers **botpanel**, poste un message quand :
-
-- un **nouvel épisode** d'une série suivie est diffusé ;
-- un film sous **alerte** sort **au cinéma** ;
-- un film sous **alerte** devient **disponible en streaming**.
-
-Chaque événement n'est notifié **qu'une seule fois** (colonnes `episodes.notifie`
-et `alertes.vue`). Le contrat réseau :
-
-```
-POST {URL_BOTPANEL}/api/notify
-{ "id": "<slug>", "vars": { "nom": "valeur", … } }
-```
-
-**Réglages** (Paramètres → Notifications) : cocher *Discord*, renseigner l'**URL
-botpanel**, et un **slug** par type d'événement (le slug est libre, recopié à
-l'identique dans botpanel et cinéthèque). Bouton **Tester l'envoi** pour valider.
-
-**Images** : chaque notif envoie `affiche` (poster, URL TMDB publique), `image`
-(vignette d'épisode) et `logo` (logo cinéthèque). Dans botpanel, `{var:affiche}`
-va dans *Large Image* et `{var:logo}` dans *Thumbnail*.
-
-### Les 3 modèles + exemples de rendu
-
-| Événement | Slug conseillé | Variables `vars` |
-|---|---|---|
-| Nouvel épisode | `cinetheque_episode` | `serie`, `code`, `titre`, `saison`, `episode`, `affiche`, `image` |
-| Film au cinéma | `cinetheque_cine` | `titre`, `canal`, `affiche` |
-| Film en streaming | `cinetheque_streaming` | `titre`, `plateformes`, `affiche` |
-
-**📺 Nouvel épisode** — Titre `📺 {var:serie}` · Message
-`Nouvel épisode {var:code} — {var:titre|à regarder} 🍿`
-→ rendu :
-> **📺 The Last of Us**
-> Nouvel épisode S02E03 — Le sentier 🍿
-
-**🎬 Film au cinéma** — Titre `🎬 {var:titre}` · Message
-`C'est sorti — maintenant au {var:canal} ! 🎟️`
-→ rendu :
-> **🎬 Dune : Deuxième partie**
-> C'est sorti — maintenant au cinéma ! 🎟️
-
-**📺 Film en streaming** — Titre `📺 {var:titre}` · Message
-`Disponible en streaming sur {var:plateformes|une plateforme} 🎬`
-→ rendu :
-> **📺 Oppenheimer**
-> Disponible en streaming sur Netflix, Canal+ 🎬
-
-Code de référence : `panel/services/notifications.py` (envoi) et
-`panel/services/scheduler.py` (détection). ⚠️ Garde botpanel sur ton **réseau
-local** (ou derrière un tunnel) : son API `/api/notify` n'a **pas**
-d'authentification.
-
-> Guide pas-à-pas complet (dépannage inclus) : [`docs/notifications.md`](docs/notifications.md).
+Ciné déclare ses trois notifications au kit ; le hub les crée dans BotPanel
+(`cine_episode`, `cine_cine`, `cine_streaming`). Détails :
+[`docs/notifications.md`](docs/notifications.md).
 
 ---
 
-## Logo & identité (liens réutilisables)
+## Logo
 
-Fichiers dans `panel/static/`, servis **publiquement** sur GitHub (branche `main`) —
-utilisables tels quels (miniature botpanel, favicon, etc.) :
-
-| Fichier | Usage | Lien direct (raw) |
-|---|---|---|
-| `logo.png` (512×512) | Miniature Discord / thumbnail | `https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/panel/static/logo.png` |
-| `logo.svg` | Logo vectoriel (UI, impression) | `https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/panel/static/logo.svg` |
-| `favicon.svg` | Icône d'onglet navigateur | `https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/panel/static/favicon.svg` |
-| `apple-touch-icon.png` (180×180) | Icône d'accueil iOS (PWA) | `https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/panel/static/apple-touch-icon.png` |
-
-> C'est le `logo.png` ci-dessus qui est envoyé comme variable `logo` dans les
-> notifications (constante `LOGO_URL` de `services/notifications.py`).
->
-> **PWA** : sur l'appareil, l'icône d'écran d'accueil iOS est servie à la
-> **racine** du site (`/apple-touch-icon.png`, route du blueprint `pages`) pour
-> qu'iOS la retrouve même quand une ancienne version est en cache ; les icônes
-> `icon-192/512.png` et `icon-maskable-512.png` alimentent le `manifest`
-> (Android). Toutes sont des PNG opaques dérivés du même clap doré.
-
-**Couleurs du thème** (variables `:root` de `style.css`) : fond `#0e0f11`,
-accent or `#e8c547`, vert `#4fc3a1`, violet `#a78bfa`, orange `#e87c47`,
-rouge `#e85c47`, texte `#f0ede6`.
+`panel/static/logo.png` (512×512, envoyé comme variable `logo` dans les
+notifications) et `panel/static/logo.svg`. Les icônes d'appli (lavande) sont
+dans `panel/static/icones/`, produites par `scripts/generer-icones.py`.
 
 ---
 

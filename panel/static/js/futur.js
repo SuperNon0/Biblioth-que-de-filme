@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Futur : l'agenda des sorties au cinéma, jour par jour
+   Ciné — Futur : l'agenda des sorties au cinéma, jour par jour
    (« Mercredi 4 novembre · dans 6 jours »), rangé par semaines en colonnes
    sur ordinateur (D2). La cloche pose ou retire l'alerte en un geste (D3).
    ========================================================================= */

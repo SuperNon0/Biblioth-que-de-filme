@@ -1,21 +1,27 @@
-"""Réglages du site modifiables dans la page Réglages (inscriptibles à l'exécution).
+"""Réglages du site.
 
-Ordre de lecture d'un réglage (le premier trouvé gagne) :
+Depuis la v31 (panel de la Passerelle) :
 
-1. **la base** (table ``app_settings``, clés ``reglage.<nom>``) : ce qui a été
-   enregistré depuis la page Réglages ;
-2. l'ancien fichier ``<data_dir>/settings.json`` (versions ≤ 29), gardé tel quel
-   et recopié dans la base au premier démarrage (rien n'est effacé) ;
-3. le ``.env`` (variable du même nom en MAJUSCULES : ``TMDB_API_KEY``,
-   ``BOTPANEL_URL``…) ;
-4. le ``config.json`` posé à l'installation ;
-5. la valeur par défaut ci-dessous.
+- **TMDB** (``tmdb_api_key``, ``tmdb_language``, ``tmdb_region``, ``timezone``) :
+  réglages du kit, section TMDB de Paramètres (``passerelle.py``). Le kit les
+  lit dans ses données (``<data_dir>/kit/reglages.json``), sinon dans le ``.env``
+  (``TMDB_API_KEY``…), sinon le défaut. Les valeurs d'avant sont reprises une
+  fois au démarrage (``passerelle.reprendre_reglages``), sans rien effacer.
+- **Mes plateformes** (``mes_plateformes``) : propre à Ciné, en base (table
+  ``app_settings``, clé ``reglage.mes_plateformes``).
 
-Seuls ``PASSERELLE_CLE`` et les secrets techniques restent réservés au ``.env``.
+Les anciennes clés (notifications BotPanel, permissions ``cap_*``) ne servent
+plus : elles restent dans la base, rien n'est effacé.
+
+Ordre de lecture d'un réglage propre à Ciné (le premier trouvé gagne) :
+la base, l'ancien fichier ``<data_dir>/settings.json`` (versions ≤ 29), le ``.env``
+(variable en MAJUSCULES), le ``config.json``, la valeur par défaut.
 """
 import json
 import os
+import re
 import threading
+import time
 from pathlib import Path
 
 from flask import current_app
@@ -25,35 +31,24 @@ import db
 _lock = threading.Lock()
 PREFIXE = "reglage."
 
-# Clés éditables depuis l'interface et leur valeur par défaut.
+# Réglages propres à Ciné, éditables depuis l'interface, et leur valeur par défaut.
 EDITABLES = {
+    # Plateformes de streaming auxquelles la personne est abonnée (noms TMDB).
+    "mes_plateformes": [],
+}
+# Réglages tenus par le kit (section TMDB) et leur valeur par défaut.
+KIT = {
     "tmdb_api_key": "",
     "tmdb_language": "fr-FR",
     "tmdb_region": "FR",
-    # Fuseau du « jour » (épisodes diffusés, alertes) : appliqué tout de suite.
     "timezone": "Europe/Paris",
-    # Notifications Discord via BotPanel (déclenchement par slug).
-    "notif_discord_enabled": False,
-    "botpanel_url": "",
-    "botpanel_slug_episode": "",
-    "botpanel_slug_cine": "",
-    "botpanel_slug_streaming": "",
-    # Plateformes de streaming auxquelles l'utilisateur est abonné (noms TMDB).
-    # Sert à mettre en avant « où regarder » sur les fiches (les autres grisées).
-    "mes_plateformes": [],
-    # Permissions du site (Réglages → Accès) : off | membre | super_admin.
-    "cap_account_management": "",
-    "cap_profiles": "",
-    "cap_site_update": "",
+}
+_VALIDES = {
+    "tmdb_language": re.compile(r"[a-z]{2}(-[A-Z]{2})?"),
+    "tmdb_region": re.compile(r"[A-Z]{2}"),
 }
 
-# Ces clés sont renvoyées telles quelles à l'interface (pas de secret sensible).
-PUBLIC_KEYS = (
-    "tmdb_language", "tmdb_region", "timezone",
-    "notif_discord_enabled", "botpanel_url", "botpanel_slug_episode",
-    "botpanel_slug_cine", "botpanel_slug_streaming", "mes_plateformes",
-    "cap_account_management", "cap_profiles", "cap_site_update",
-)
+PUBLIC_KEYS = ("tmdb_language", "tmdb_region", "timezone", "mes_plateformes")
 
 
 def _ancien_fichier():
@@ -93,26 +88,45 @@ def migrer_ancien_fichier():
         return 0
     n = 0
     for key, value in _lire_ancien().items():
-        if key in EDITABLES and db.get_setting(PREFIXE + key) is None:
+        if (key in EDITABLES or key in KIT) and db.get_setting(PREFIXE + key) is None:
             db.set_setting(PREFIXE + key, json.dumps(value, ensure_ascii=False))
             n += 1
     db.set_setting("reglages_migres", "1")
     return n
 
 
-def source(key):
-    """D'où vient la valeur : « réglages », « .env », « config » ou « défaut »."""
-    if _lire_base(key)[1] or key in _lire_ancien():
-        return "réglages"
-    if os.environ.get(key.upper(), "") != "":
-        return ".env"
-    if key in current_app.config["APP_CONFIG"]:
-        return "config"
-    return "défaut"
+def ancienne_valeur(key):
+    """Valeur d'avant le kit : base, ancien fichier, .env, config.json (None sinon)."""
+    valeur, trouve = _lire_base(key)
+    if trouve:
+        return valeur
+    ancien = _lire_ancien()
+    if key in ancien:
+        return ancien[key]
+    env = os.environ.get(key.upper(), "")
+    if env != "":
+        return env
+    return current_app.config["APP_CONFIG"].get(key)
+
+
+def _kit():
+    import passerelle
+    return passerelle.kit
 
 
 def get(key):
-    """Valeur effective : base, ancien fichier, .env, config.json, défaut."""
+    """Valeur effective d'un réglage."""
+    if key in KIT:
+        k = _kit()
+        valeur = k.reglage(key) if k is not None else ancienne_valeur(key)
+        valeur = str(valeur or "").strip()
+        if key == "tmdb_region":
+            valeur = valeur.upper()
+        motif = _VALIDES.get(key)
+        if (key != "tmdb_api_key" and not valeur) or (motif and not motif.fullmatch(valeur)) \
+                or (key == "timezone" and not fuseau_valide(valeur)):
+            return KIT[key]
+        return valeur
     valeur, trouve = _lire_base(key)
     if trouve:
         return valeur
@@ -122,8 +136,6 @@ def get(key):
     env = os.environ.get(key.upper(), "")
     if env != "":
         defaut = EDITABLES.get(key)
-        if isinstance(defaut, bool):
-            return env.strip().lower() in ("1", "true", "oui", "yes", "on")
         if isinstance(defaut, list):
             return [x.strip() for x in env.split(",") if x.strip()]
         return env
@@ -131,7 +143,7 @@ def get(key):
 
 
 def all_public():
-    """Réglages exposés à l'interface (la clé TMDB est masquée si présente)."""
+    """Réglages exposés à l'interface (la clé TMDB n'y est jamais)."""
     data = {"tmdb_configuree": bool(get("tmdb_api_key"))}
     for key in PUBLIC_KEYS:
         data[key] = get(key)
@@ -143,13 +155,31 @@ def update(values):
         for key, value in values.items():
             if key in EDITABLES and value is not None:
                 db.set_setting(PREFIXE + key, json.dumps(value, ensure_ascii=False))
-    if "timezone" in values:
-        appliquer_fuseau(values["timezone"])
+
+
+def fuseau_valide(nom):
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(nom)
+        return True
+    except Exception:  # noqa: BLE001 - nom inconnu, ou base des fuseaux absente
+        return False
+
+
+_fuseau_actuel = {"nom": None}
 
 
 def appliquer_fuseau(fuseau):
     """Change le fuseau du processus (« aujourd'hui » des épisodes et alertes)."""
-    import time
-    if fuseau:
+    if fuseau and fuseau != _fuseau_actuel["nom"]:
         os.environ["TZ"] = str(fuseau)
         time.tzset()
+        _fuseau_actuel["nom"] = fuseau
+
+
+def suivre_fuseau():
+    """Applique le fuseau s'il a changé dans Paramètres (appelé à chaque requête)."""
+    try:
+        appliquer_fuseau(get("timezone"))
+    except Exception:  # noqa: BLE001 - un réglage illisible ne bloque jamais une page
+        pass

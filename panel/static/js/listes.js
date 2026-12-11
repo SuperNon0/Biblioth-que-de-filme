@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Listes : cartes en mosaïque (L1), détail d'une liste avec sa
+   Ciné — Listes : cartes en mosaïque (L1), détail d'une liste avec sa
    progression « 12 / 31 vus » (L4), listes « dans l'ordre » numérotées avec
    « Prochain : n° 4 · Thor » et l'ordre qui se change en faisant glisser
    (L3). Aussi : nouvelle liste, listes prêtes (sagas) et import.
@@ -426,8 +426,10 @@ function ouvrirImport() {
     });
   });
 }
-$("#lst-presets")?.addEventListener("click", () => ouvrirPresets());
-$("#lst-import")?.addEventListener("click", () => ouvrirImport());
+$("#lst-plus")?.addEventListener("click", (e) => Encre.menu(e.currentTarget, [
+  { icone: "layers", texte: "Listes prêtes", action: () => ouvrirPresets() },
+  { icone: "upload", texte: "Importer une liste", action: () => ouvrirImport() },
+], { titre: "Listes" }));
 
 Pages.listes = {
   afficher(sous) {

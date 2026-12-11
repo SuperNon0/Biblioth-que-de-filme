@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 #
 # ============================================================================
-#  cinéthèque — déploiement Proxmox en UNE commande (conteneur LXC Ubuntu)
+#  Ciné — déploiement Proxmox en UNE commande (conteneur LXC Ubuntu)
 #
 #  À COLLER DANS LE SHELL DE L'HÔTE PROXMOX :
 #      bash -c "$(wget -qLO - https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/main/proxmox/cinetheque-lxc.sh)"
 #
 #  Personnalisable (toutes les variables sont optionnelles) :
 #      CTID=210 HOSTNAME=cinetheque CORES=2 MEMORY=2048 DISK=8 \
-#      PANEL_PORT=8080 bash cinetheque-lxc.sh
+#      PANEL_PORT=8080 BRANCH=main bash cinetheque-lxc.sh
 #
-#  Crée un conteneur LXC Ubuntu 24.04 non privilégié, y clone le dépôt et
-#  lance install.sh — le site est déployé, configuré et démarré sans étape
-#  manuelle.
+#  Crée un conteneur LXC Ubuntu 24.04 non privilégié et lance install.sh, qui
+#  clone le dépôt directement dans /opt/cinetheque (modèle du panel de la
+#  Passerelle : le site tourne depuis son dépôt, au compte « cinetheque »).
 # ============================================================================
 set -euo pipefail
 
-REPO="https://github.com/SuperNon0/Biblioth-que-de-filme.git"
 BRANCH="${BRANCH:-main}"
+INSTALL_URL="https://raw.githubusercontent.com/SuperNon0/Biblioth-que-de-filme/$BRANCH/install.sh"
 
 CTID="${CTID:-$(pvesh get /cluster/nextid)}"
 HOSTNAME="${HOSTNAME:-cinetheque}"
@@ -59,17 +59,18 @@ pct start "$CTID"
 sleep 6
 
 # --- installation à l'intérieur ---------------------------------------------
-log "Installation de cinéthèque dans le conteneur…"
+log "Installation de Ciné dans le conteneur…"
 pct exec "$CTID" -- bash -c "
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq && apt-get install -y -qq git >/dev/null
-    git clone --branch '$BRANCH' '$REPO' /opt/cinetheque-src
-    bash /opt/cinetheque-src/install.sh --panel-port '$PANEL_PORT'
+    apt-get update -qq && apt-get install -y -qq git wget >/dev/null
+    wget -qO /root/install-cine.sh '$INSTALL_URL'
+    bash /root/install-cine.sh --panel-port '$PANEL_PORT' --branche '$BRANCH'
 "
 
 IP=$(pct exec "$CTID" -- hostname -I | awk '{print $1}')
-log "✅ cinéthèque déployé dans le conteneur $CTID."
+log "Ciné est déployé dans le conteneur $CTID."
 echo   "   → Site local : http://$IP:$PANEL_PORT (réservé à la passerelle Authentik)"
 echo   "   → Mets PASSERELLE_CLE dans /etc/cinetheque/.env du conteneur, puis"
 echo   "     pct exec $CTID -- systemctl restart cinetheque-panel"
-echo   "   → Ajoute le site dans le hub : sous-domaine cine, cible $IP:$PANEL_PORT."
+echo   "   → Ajoute le site dans le hub (sous-domaine cine, cible $IP:$PANEL_PORT)"
+echo   "     et installe l'agent du panel dans le conteneur."

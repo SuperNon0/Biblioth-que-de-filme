@@ -9,7 +9,7 @@
   {# ---------------------------------------------- menu de gauche (ordinateur, N2) #}
   <aside class="side" aria-label="Menu principal">
     <div class="ligne">
-      <a class="brand" href="#accueil" data-page="accueil" aria-label="cinéthèque, accueil">{% include "_logo.html" %}</a>
+      <a class="brand" href="#accueil" data-page="accueil" aria-label="Ciné, accueil">{% include "_logo.html" %}</a>
       <span class="ver" id="side-ver" title="Version du site"></span>
     </div>
     <button class="side-search" type="button" data-palette>
@@ -26,13 +26,11 @@
     <div id="side-listes" class="side-listes"></div>
     <div class="side-foot">
       <a class="side-it" href="#profil" data-page="profil"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg><span class="nom">Profil</span></a>
-      <a class="side-it" href="#parametres" data-page="parametres"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span class="nom">Paramètres</span></a>
+      <a class="side-it" href="/parametres" data-page="parametres"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span class="nom">Paramètres</span></a>
       <a class="side-it" href="#aide" data-page="aide"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span class="nom">Aide</span></a>
       <div class="side-compte">
         <span class="av" aria-hidden="true">{{ (moi or 'A')[0]|upper }}</span><span title="{{ moi }}">{{ moi or 'Administrateur' }}</span>
-        <form action="{{ url_for('pages.logout') }}" method="post" class="form-deco">
-          <button type="submit" class="ib" title="Se déconnecter" aria-label="Se déconnecter"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg></button>
-        </form>
+        <a class="ib" href="{{ url_for('pages.logout') }}" title="Se déconnecter" aria-label="Se déconnecter"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg></a>
       </div>
     </div>
   </aside>
@@ -40,7 +38,7 @@
   <div class="main">
     {# ------------------------------------------------ barre du haut (téléphone) #}
     <header class="top" id="top">
-      <a class="brand" href="#accueil" data-page="accueil" aria-label="cinéthèque, accueil">{% include "_logo.html" %}</a>
+      <a class="brand" href="#accueil" data-page="accueil" aria-label="Ciné, accueil">{% include "_logo.html" %}</a>
       <span class="esp"></span>
       <button class="ib" type="button" data-palette aria-label="Rechercher"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
     </header>
@@ -55,8 +53,8 @@
     {% if not tmdb_ok %}
     <div class="bandeau" id="tmdb-bandeau">
       <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
-      <span><b>Clé TMDB non configurée.</b> La recherche, les suggestions et les fiches en ont besoin.
-        {% if is_super_admin %}<a href="#parametres/tmdb">L'ajouter</a>{% endif %}</span>
+      <span><b>Clé TMDB non configurée.</b>
+        {% if is_super_admin %}<a href="/parametres#tmdb">L'ajouter</a>{% endif %}</span>
     </div>
     {% endif %}
 
@@ -86,7 +84,7 @@
             <button type="button" data-vue="rangees" title="Rangées par statut" aria-label="Rangées par statut"><svg class="i s18" aria-hidden="true"><use href="#i-layers"/></svg></button>
           </div>
           <button class="btn sm" type="button" id="bib-roulette"><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Que regarder ?</button>
-          <button class="btn sm ico" type="button" id="bib-manuel" title="Ajouter un titre absent de TMDB" aria-label="Ajout manuel"><svg class="i s18" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <button class="ib" type="button" id="bib-plus" aria-label="Plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
         <div class="outils">
           <label class="champ">
@@ -150,15 +148,12 @@
       {# ============================================================= FUTUR #}
       <section class="page" id="p-futur" data-page="futur" aria-labelledby="t-fut">
         <div class="page-h">
-          <h1 class="page-t" id="t-fut">Futur</h1>
+          <h1 class="page-t" id="t-fut">Futur <button type="button" class="q" data-q="futur" aria-label="Explication">?</button></h1>
           <div class="seg" id="fut-filtre" role="group" aria-label="Sorties">
             <button type="button" class="on" data-f="tout">Toutes les sorties</button>
             <button type="button" data-f="alertes">Mes alertes</button>
           </div>
         </div>
-        <p class="soft intro-p">Les films qui sortent au cinéma, de la date la plus proche à la plus lointaine.
-          La cloche te prévient sur Discord le jour de la sortie.
-          <button type="button" class="q" data-q="futur" aria-label="Explication">?</button></p>
         <div id="fut-agenda" class="agenda"></div>
       </section>
 
@@ -168,8 +163,7 @@
           <div class="page-h">
             <h1 class="page-t" id="t-lst">Listes</h1>
             <button class="btn sm pri" type="button" data-nouvelle-liste><svg class="i s18" aria-hidden="true"><use href="#i-plus"/></svg>Nouvelle liste</button>
-            <button class="btn sm" type="button" id="lst-presets"><svg class="i s18" aria-hidden="true"><use href="#i-layers"/></svg>Listes prêtes</button>
-            <button class="btn sm" type="button" id="lst-import"><svg class="i s18" aria-hidden="true"><use href="#i-upload"/></svg>Importer</button>
+            <button class="ib" type="button" id="lst-plus" aria-label="Plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
           </div>
           <div id="lst-grille" class="listes-g"></div>
         </div>
@@ -188,446 +182,13 @@
       </section>
 
       {# ======================================================== PARAMÈTRES #}
+      {#- /parametres : la page commune de la Passerelle (kit), avec les sections
+          propres à Ciné (js/parametres.js). Sur « / », le lien mène à /parametres. #}
       <section class="page" id="p-parametres" data-page="parametres" aria-labelledby="t-reg">
         <div class="page-h">
           <h1 class="page-t" id="t-reg">Paramètres</h1>
         </div>
-        <div class="reglages" id="reglages">
-          <div class="reg-liste">
-            <label class="champ reg-cherche cherche-r">
-              <svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg>
-              <input id="reg-q" type="search" placeholder="Chercher un réglage (ex. « disc »)" autocomplete="off" aria-label="Chercher un réglage">
-            </label>
-            <p class="muted reg-rien" id="reg-rien" hidden>Aucun réglage ne correspond.</p>
-
-            <div class="reg-bloc">
-              <div class="reg-g">Mon compte</div>
-              <div class="liste-r">
-                <a class="li" href="#parametres/apparence" data-reg="apparence" data-mots="apparence couleur accent thème clair sombre affiches taille titres légendes vue grille liste rangées police icône logo écran d'accueil installer app raccourci">
-                  <span class="li-ic acc"><svg class="i" aria-hidden="true"><use href="#i-palette"/></svg></span>
-                  <span class="tx">Apparence<small>Couleur, thème clair ou sombre, affiches</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/accueil" data-reg="accueil" data-mots="accueil rangées ordre masquer reprendre carte suggestions">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg></span>
-                  <span class="tx">Page d'accueil<small>Rangées et carte « Reprendre »</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/compte" data-reg="compte" data-mots="mon compte nom e-mail mail déconnecter déconnexion authentik mot de passe google">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg></span>
-                  <span class="tx">Mon compte<small>{{ passerelle.email or moi }}</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/installer" data-reg="installer" data-mots="téléphone écran d'accueil installer appli application raccourci iphone android ordinateur">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></span>
-                  <span class="tx">Sur le téléphone<small>Ajouter à l'écran d'accueil</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-
-            <div class="reg-bloc">
-              <div class="reg-g">Ma bibliothèque</div>
-              <div class="liste-r">
-                {% if is_super_admin %}
-                <a class="li" href="#parametres/plateformes" data-reg="plateformes" data-mots="plateformes abonnements netflix disney prime canal streaming où regarder">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-tv"/></svg></span>
-                  <span class="tx">Mes plateformes<small id="reg-plats-n">Tes abonnements de streaming</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                {% endif %}
-                <a class="li" href="#parametres/reparer" data-reg="reparer" data-mots="vérifier réparer cohérence erreurs statistiques">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-wrench"/></svg></span>
-                  <span class="tx">Vérifier et réparer<small>Corrige les incohérences, sans rien supprimer</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-
-            {% if is_super_admin %}
-            <div class="reg-bloc">
-              <div class="reg-g">Notifications</div>
-              <div class="liste-r">
-                <a class="li" href="#parametres/notifications" data-reg="notifications" data-mots="notifications discord botpanel alertes épisodes sorties slug">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg></span>
-                  <span class="tx">Discord (botpanel)<small id="reg-notif-etat">Nouveaux épisodes et sorties</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-
-            <div class="reg-bloc">
-              <div class="reg-g">Données</div>
-              <div class="liste-r">
-                <a class="li" href="#parametres/sauvegarde" data-reg="sauvegarde" data-mots="sauvegarde export exporter import importer restaurer fichier json">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></span>
-                  <span class="tx">Sauvegarde<small>Exporter ou restaurer tes données</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-            {% endif %}
-
-            <div class="reg-bloc">
-              <div class="reg-g">Site</div>
-              <div class="liste-r">
-                <a class="li" href="#parametres/site" data-reg="site" data-mots="version mise à jour mettre à jour github redémarrer">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></span>
-                  <span class="tx">Version{% if can('site_update') %} et mise à jour{% endif %}<small id="reg-version">…</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#aide" data-mots="aide questions faq support raccourcis">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg></span>
-                  <span class="tx">Aide<small>Questions fréquentes et raccourcis</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-
-            {% if is_super_admin or can('account_management') or can('profiles') %}
-            <div class="reg-bloc">
-              <div class="reg-g">Administration</div>
-              <div class="liste-r">
-                {% if can('account_management') or can('profiles') %}
-                <a class="li" href="{{ url_for('accounts.comptes_page') }}" data-mots="comptes membres profils accès voir en tant que bloquer">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg></span>
-                  <span class="tx">Comptes et profils<small>Accès, « voir en tant que »</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                {% endif %}
-                {% if is_super_admin %}
-                <a class="li" href="#parametres/tmdb" data-reg="tmdb" data-mots="avancé clé api tmdb langue pays région fuseau horaire sorties themoviedb">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg></span>
-                  <span class="tx">TMDB, langue et pays<small>Clé, langue des fiches, pays des sorties, fuseau</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/acces" data-reg="acces" data-mots="avancé accès permissions comptes profils voir en tant que mise à jour passerelle authentik groupes">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
-                  <span class="tx">Accès<small>Qui peut gérer les comptes et mettre à jour</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                <a class="li" href="#parametres/mcp" data-reg="mcp" data-mots="avancé connecteur claude mcp oauth déconnecter clé api">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg></span>
-                  <span class="tx">Connecteur Claude (MCP)<small id="reg-mcp-etat">Avancé · piloter le site avec Claude</small></span>
-                  <svg class="i s18 muted" aria-hidden="true"><use href="#i-chev"/></svg></a>
-                {% endif %}
-              </div>
-            </div>
-            {% endif %}
-
-            <div class="reg-bloc">
-              <div class="reg-g">Zone sensible</div>
-              <div class="liste-r">
-                <a class="li dn" href="#parametres/reinitialiser" data-reg="reinitialiser" data-mots="réinitialiser effacer supprimer tout zone sensible danger">
-                  <span class="li-ic"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></span>
-                  <span class="tx">Réinitialiser ma bibliothèque<small>Efface tous tes titres et ton historique</small></span>
-                  <svg class="i s18" aria-hidden="true"><use href="#i-chev"/></svg></a>
-              </div>
-            </div>
-          </div>
-
-          {# ---------------------------------------------- détail des réglages #}
-          <div class="reg-det" id="reg-det">
-            <a class="btn sm gh reg-retour" href="#parametres"><svg class="i s18" aria-hidden="true"><use href="#i-chevl"/></svg>Paramètres</a>
-
-            <section class="carte reg-panneau" data-reg="apparence" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-palette"/></svg>Apparence</h2>
-              <p class="intro">Tout s'enregistre dès que tu changes un réglage, et vaut pour ton compte sur tous tes appareils.</p>
-              <div class="reg-sec">
-                <div class="lbl-mono">Couleur d'accent <button type="button" class="q" data-q="accent" aria-label="Explication">?</button></div>
-                <div class="pastilles" id="reg-accents" role="radiogroup" aria-label="Couleur d'accent">
-                  <button type="button" class="past" data-v="or" role="radio"><i></i>Or</button>
-                  <button type="button" class="past" data-v="ambre" role="radio"><i></i>Ambre</button>
-                  <button type="button" class="past" data-v="corail" role="radio"><i></i>Corail</button>
-                  <button type="button" class="past" data-v="menthe" role="radio"><i></i>Menthe</button>
-                  <button type="button" class="past" data-v="lavande" role="radio"><i></i>Lavande</button>
-                </div>
-              </div>
-              <div class="reg-sec">
-                <div class="lbl-mono">Icône sur l'écran d'accueil</div>
-                <div class="icone-app">
-                  <img id="reg-icone-apercu" src="/apple-touch-icon-{{ prefs.accent }}.png" width="64" height="64" alt="Aperçu de l'icône">
-                  <p>L'icône reprend ta couleur d'accent. Ajoute cinéthèque à ton écran d'accueil pour l'ouvrir comme une vraie app, en plein écran.</p>
-                </div>
-                <p class="icone-deja" id="reg-icone-deja" hidden>Tu utilises déjà cinéthèque depuis ton écran d'accueil. Pour changer la couleur de l'icône, suis les étapes ci-dessous après avoir supprimé l'ancienne.</p>
-                <div class="icone-etapes">
-                  <div>
-                    <b>iPhone / iPad (Safari)</b>
-                    <ol>
-                      <li>Ouvre le site dans <b>Safari</b>.</li>
-                      <li>Touche le bouton <b>Partager</b> (le carré avec une flèche vers le haut).</li>
-                      <li>Choisis <b>Sur l'écran d'accueil</b>, laisse « Ouvrir comme app web » activé, puis <b>Ajouter</b>.</li>
-                    </ol>
-                  </div>
-                  <div>
-                    <b>Android (Chrome)</b>
-                    <ol>
-                      <li>Touche le menu <b>⋮</b> en haut à droite.</li>
-                      <li>Choisis <b>Ajouter à l'écran d'accueil</b> (ou <b>Installer l'application</b>).</li>
-                      <li>Confirme avec <b>Ajouter</b>.</li>
-                    </ol>
-                  </div>
-                </div>
-                <p class="icone-note">Tu as changé de couleur ? Le téléphone garde l'icône du jour où tu l'as ajoutée : appuie longuement sur l'ancienne, supprime-la, puis ajoute-la de nouveau.</p>
-              </div>
-              <div class="reg-sec">
-                <div class="lbl-mono">Thème <button type="button" class="q" data-q="theme" aria-label="Explication">?</button></div>
-                <div class="seg" id="reg-theme" role="group" aria-label="Thème">
-                  <button type="button" data-v="auto"><svg class="i s18" aria-hidden="true"><use href="#i-sparkle"/></svg>Automatique</button>
-                  <button type="button" data-v="sombre"><svg class="i s18" aria-hidden="true"><use href="#i-moon"/></svg>Sombre</button>
-                  <button type="button" data-v="clair"><svg class="i s18" aria-hidden="true"><use href="#i-sun"/></svg>Clair</button>
-                </div>
-              </div>
-              <div class="reg-sec">
-                <div class="lbl-mono">Taille des affiches sur téléphone</div>
-                <div class="seg" id="reg-affiche" role="group" aria-label="Taille des affiches">
-                  <button type="button" data-v="s">Petites · 4</button>
-                  <button type="button" data-v="m">Moyennes · 3</button>
-                  <button type="button" data-v="l">Grandes · 2</button>
-                </div>
-              </div>
-              <div class="reg-sec">
-                <div class="reg-l">
-                  <div class="tx"><b>Titre sous les affiches</b><span>Le nom et une info utile (épisode à voir, date de sortie).</span></div>
-                  <input type="checkbox" class="sw" id="reg-legendes" aria-label="Titre sous les affiches">
-                </div>
-                <div class="reg-l">
-                  <div class="tx"><b>Bibliothèque au démarrage</b><span>L'affichage choisi quand tu ouvres ta bibliothèque.</span></div>
-                  <select class="select tri-sel" id="reg-vue" aria-label="Affichage de la bibliothèque">
-                    <option value="grille">Grille</option>
-                    <option value="liste">Liste</option>
-                    <option value="rangees">Rangées par statut</option>
-                  </select>
-                </div>
-              </div>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="accueil" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-home"/></svg>Page d'accueil</h2>
-              <p class="intro">Choisis les rangées de suggestions et leur ordre. Les changements s'enregistrent tout seuls.</p>
-              <div class="reg-l">
-                <div class="tx"><b>Grande carte « Reprendre »</b><span>La série que tu regardes en ce moment, en grand, avec le bouton « Marquer vu ».</span></div>
-                <input type="checkbox" class="sw" id="reg-reprendre" aria-label="Grande carte Reprendre">
-              </div>
-              <div class="reg-sec">
-                <div class="lbl-mono">Rangées</div>
-                <div class="rg-ord" id="reg-rangees"></div>
-              </div>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="compte" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-user"/></svg>Mon compte</h2>
-              <p class="intro">Ton compte est le même pour tous les sites de la passerelle. Mot de passe, connexion Google et appareils se règlent dans Authentik.</p>
-              <div class="reg-l">
-                <div class="tx"><b>{{ passerelle.nom or passerelle.email or moi }}</b><span>{{ passerelle.email or moi }}</span></div>
-                {% if is_super_admin %}<span class="role-badge role-super">super-admin</span>{% else %}<span class="role-badge role-membre">membre</span>{% endif %}
-              </div>
-              {% if passerelle.groupes %}
-              <div class="reg-l">
-                <div class="tx"><b>Groupes</b><span>{{ passerelle.groupes|join(", ") }}</span></div>
-              </div>
-              {% endif %}
-              <div class="ligne reg-sec">
-                <a class="btn pri" href="{{ lien_mon_compte }}"><svg class="i s18" aria-hidden="true"><use href="#i-key"/></svg>Mot de passe et Google</a>
-                <a class="btn" href="{{ lien_deconnexion }}"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg>Se déconnecter</a>
-              </div>
-              <p class="muted petit">« Se déconnecter » te déconnecte de tous les sites de la passerelle.</p>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="installer" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-download"/></svg>Sur le téléphone</h2>
-              <p class="intro">cinéthèque s'installe comme une appli, sans store : sur le téléphone et sur l'ordinateur. Elle s'ouvre alors en plein écran, avec son icône.</p>
-              <div class="reg-sec">
-                <div class="lbl-mono">Ajouter à l'écran d'accueil</div>
-                <div class="icone-app">
-                  <img id="reg-pwa-apercu" src="/apple-touch-icon-{{ prefs.accent }}.png" width="64" height="64" alt="Icône de cinéthèque">
-                  <p id="reg-pwa-etat">Utilise le bouton « Installer » quand il apparaît, sinon suis les étapes de ton appareil ci-dessous.</p>
-                </div>
-                <div class="ligne reg-sec">
-                  <button class="btn pri" type="button" id="reg-pwa-installer" hidden><svg class="i s18" aria-hidden="true"><use href="#i-download"/></svg>Installer</button>
-                </div>
-              </div>
-              <div class="icone-etapes">
-                <div>
-                  <b>iPhone / iPad (Safari)</b>
-                  <ol>
-                    <li>Ouvre cinéthèque dans <b>Safari</b>.</li>
-                    <li>Touche <b>Partager</b> (le carré avec une flèche vers le haut).</li>
-                    <li>Choisis <b>Sur l'écran d'accueil</b>, laisse « Ouvrir comme app web » activé, puis <b>Ajouter</b>.</li>
-                  </ol>
-                </div>
-                <div>
-                  <b>Android (Chrome)</b>
-                  <ol>
-                    <li>Touche le bouton <b>Installer</b> ci-dessus s'il est là.</li>
-                    <li>Sinon : le menu <b>⋮</b> en haut à droite, puis <b>Installer l'application</b> (ou <b>Ajouter à l'écran d'accueil</b>).</li>
-                    <li>Confirme avec <b>Installer</b>.</li>
-                  </ol>
-                </div>
-                <div>
-                  <b>Ordinateur (Chrome ou Edge)</b>
-                  <ol>
-                    <li>Clique <b>Installer</b> ci-dessus, ou l'icône d'installation au bout de la barre d'adresse (un écran avec une flèche).</li>
-                    <li>Sinon, Chrome : menu <b>⋮</b> → « Caster, enregistrer et partager » → « Installer la page en tant qu'application ». Edge : menu <b>…</b> → « Applications » → « Installer ce site en tant qu'application ».</li>
-                  </ol>
-                </div>
-              </div>
-              <p class="icone-note">L'icône reprend ta couleur d'accent (Apparence). Le téléphone garde l'icône du jour où tu l'as ajoutée : pour changer de couleur, supprime l'ancienne puis ajoute-la de nouveau.</p>
-            </section>
-
-            {% if is_super_admin %}
-            <section class="carte reg-panneau" data-reg="plateformes" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-tv"/></svg>Mes plateformes</h2>
-              <p class="intro">Coche les services auxquels tu es abonné : ils passent en premier dans « Où regarder », avec la mention « Inclus », et servent au filtre « Sur mes plateformes ».</p>
-              <label class="champ">
-                <svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg>
-                <input id="reg-plats-q" type="search" placeholder="Chercher une plateforme" autocomplete="off" aria-label="Chercher une plateforme">
-              </label>
-              <div class="plats" id="reg-plats"></div>
-            </section>
-            {% endif %}
-
-            <section class="carte reg-panneau" data-reg="reparer" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-wrench"/></svg>Vérifier et réparer</h2>
-              <p class="intro">Cherche les incohérences sans rien supprimer : films marqués « vu » qui ne comptent pas dans les statistiques, épisodes au compteur incohérent. Tu vois d'abord ce qui serait corrigé.</p>
-              <div class="ligne">
-                <button class="btn" type="button" id="reg-verifier"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg>Vérifier</button>
-                <button class="btn pri" type="button" id="reg-reparer" hidden>Corriger</button>
-              </div>
-              <p class="statut" id="reg-reparer-statut" role="status"></p>
-            </section>
-
-            {% if is_super_admin %}
-            <section class="carte reg-panneau" data-reg="notifications" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-bell"/></svg>Notifications Discord</h2>
-              <p class="intro">cinéthèque prévient sur Discord des nouveaux épisodes de tes séries et des sorties de films, en passant par botpanel. Chaque champ s'enregistre quand tu le quittes.
-                <a href="#aide/notifications">Comment configurer botpanel</a></p>
-              <div class="reg-l">
-                <div class="tx"><b>Envoyer les notifications</b><span>Discord, via botpanel.</span></div>
-                <input type="checkbox" class="sw" id="reg-discord" aria-label="Envoyer les notifications Discord">
-              </div>
-              <div class="form reg-sec">
-                <div><label class="lbl" for="reg-bp-url">Adresse de botpanel <button type="button" class="q" data-q="botpanel" aria-label="Explication">?</button></label>
-                  <input id="reg-bp-url" class="input" type="url" inputmode="url" placeholder="http://192.168.1.x:8080" data-cle="botpanel_url"></div>
-                <div><label class="lbl" for="reg-bp-ep">Slug « nouvel épisode »</label>
-                  <input id="reg-bp-ep" class="input" type="text" placeholder="ex. cine-episode" data-cle="botpanel_slug_episode"></div>
-                <div><label class="lbl" for="reg-bp-cine">Slug « sortie au cinéma »</label>
-                  <input id="reg-bp-cine" class="input" type="text" placeholder="ex. cine-sortie" data-cle="botpanel_slug_cine"></div>
-                <div><label class="lbl" for="reg-bp-stream">Slug « disponible en streaming »</label>
-                  <input id="reg-bp-stream" class="input" type="text" placeholder="ex. cine-streaming" data-cle="botpanel_slug_streaming"></div>
-              </div>
-              <div class="ligne reg-sec">
-                <button class="btn" type="button" id="reg-notif-test"><svg class="i s18" aria-hidden="true"><use href="#i-zap"/></svg>Envoyer un test</button>
-                <span class="statut" id="reg-notif-statut" role="status"></span>
-              </div>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="sauvegarde" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-download"/></svg>Sauvegarde</h2>
-              <p class="intro">Un fichier de secours avec toute ta bibliothèque : titres, épisodes vus, visionnages, listes et journal.</p>
-              <div class="reg-l">
-                <div class="tx"><b>Télécharger une sauvegarde</b><span>Fichier JSON, à garder en lieu sûr.</span></div>
-                <a class="btn sm" href="/api/export" download><svg class="i s18" aria-hidden="true"><use href="#i-download"/></svg>Télécharger</a>
-              </div>
-              <div class="reg-l">
-                <div class="tx"><b>Restaurer une sauvegarde</b><span>Remplace ta bibliothèque actuelle par celle du fichier.</span></div>
-                <button class="btn sm" type="button" id="reg-import"><svg class="i s18" aria-hidden="true"><use href="#i-upload"/></svg>Choisir un fichier</button>
-                <input type="file" id="reg-import-fichier" accept="application/json,.json" hidden>
-              </div>
-              <p class="statut" id="reg-import-statut" role="status"></p>
-              <p class="muted petit">Archive complète, avec les affiches, depuis le serveur : <code>sudo bash /opt/cinetheque/scripts/backup.sh</code></p>
-            </section>
-            {% endif %}
-
-            <section class="carte reg-panneau" data-reg="site" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-refresh"/></svg>Version{% if can('site_update') %} et mise à jour{% endif %}</h2>
-              <p class="intro">Version installée : <b id="reg-version-n">…</b><br><span class="muted" id="reg-version-msg"></span></p>
-              {% if can('site_update') %}
-              <p class="soft">Récupère la dernière version depuis GitHub et redémarre le site, sans toucher à tes données. Si le site ne répond plus après la mise à jour, la version précédente revient toute seule.</p>
-              <div class="ligne reg-sec">
-                <button class="btn pri" type="button" id="reg-maj"><svg class="i s18" aria-hidden="true"><use href="#i-refresh"/></svg>Mettre à jour le site</button>
-                <span class="statut" id="reg-maj-statut" role="status"></span>
-              </div>
-              {% endif %}
-            </section>
-
-            {% if is_super_admin %}
-            <section class="carte reg-panneau" data-reg="tmdb" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-key"/></svg>TMDB, langue et pays</h2>
-              <p class="intro">Gratuite sur themoviedb.org : c'est elle qui remplit les fiches, la recherche et les suggestions. <a href="#aide/tmdb">Comment l'obtenir</a></p>
-              <form class="form" id="reg-tmdb-form">
-                <div><label class="lbl" for="reg-tmdb-cle">Clé API (v3)</label>
-                  <input id="reg-tmdb-cle" class="input" type="password" autocomplete="off" placeholder="Laisse vide pour garder la clé actuelle"></div>
-                <div><label class="lbl" for="reg-langue">Langue des fiches <button type="button" class="q" data-q="langue" aria-label="Explication">?</button></label>
-                  <input id="reg-langue" class="input" type="text" maxlength="5" autocapitalize="off" spellcheck="false" placeholder="fr-FR" style="max-width:120px"></div>
-                <div><label class="lbl" for="reg-region">Pays des sorties et des plateformes <button type="button" class="q" data-q="region" aria-label="Explication">?</button></label>
-                  <input id="reg-region" class="input" type="text" maxlength="2" autocapitalize="characters" placeholder="FR" style="max-width:120px"></div>
-                <div><label class="lbl" for="reg-fuseau">Fuseau horaire <button type="button" class="q" data-q="fuseau" aria-label="Explication">?</button></label>
-                  <input id="reg-fuseau" class="input" type="text" autocapitalize="off" spellcheck="false" placeholder="Europe/Paris" style="max-width:220px"></div>
-                <div class="ligne">
-                  <button class="btn pri" type="submit">Enregistrer</button>
-                  <button class="btn" type="button" id="reg-tmdb-test">Tester la clé</button>
-                  <span class="statut" id="reg-tmdb-statut" role="status"></span>
-                </div>
-              </form>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="acces" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-shield"/></svg>Accès</h2>
-              <p class="intro">Qui peut <b>entrer</b> sur cinéthèque se règle dans le hub de la passerelle (Sites → cinéthèque → « Réservé à certains groupes »). Ici, ce que chacun peut faire une fois entré. Chaque choix s'enregistre tout de suite.</p>
-              <div class="form reg-sec">
-                <div><label class="lbl" for="reg-cap-account_management">Gestion des comptes</label>
-                  <select class="select" id="reg-cap-account_management" data-cap="cap_account_management">
-                    <option value="off">Site perso : chaque personne admise a son compte, créé tout seul</option>
-                    <option value="super_admin">Site géré : le super-admin valide chaque nouveau compte</option>
-                  </select></div>
-                <div><label class="lbl" for="reg-cap-profiles">« Voir en tant que » (profils)</label>
-                  <select class="select" id="reg-cap-profiles" data-cap="cap_profiles">
-                    <option value="off">Personne</option>
-                    <option value="super_admin">Super-admin</option>
-                  </select></div>
-                <div><label class="lbl" for="reg-cap-site_update">Bouton « Mettre à jour le site »</label>
-                  <select class="select" id="reg-cap-site_update" data-cap="cap_site_update">
-                    <option value="off">Personne</option>
-                    <option value="super_admin">Super-admin</option>
-                    <option value="membre">Tous les comptes</option>
-                  </select></div>
-              </div>
-            </section>
-
-            <section class="carte reg-panneau" data-reg="mcp" hidden>
-              <h2><svg class="i s22 acc" aria-hidden="true"><use href="#i-plug"/></svg>Connecteur Claude (MCP)</h2>
-              <p class="intro">Claude vérifie et pilote le site avec ton compte. La connexion se fait par la passerelle : dans Claude, « Se connecter », puis « Autoriser » sur cinéthèque.</p>
-              <div class="lbl-mono">Adresse du connecteur</div>
-              <div class="copie"><code id="reg-mcp-adresse">{{ adresse_site or '' }}/api/mcp</code><button type="button" class="btn xs" data-copier-mcp>
-                <svg class="i s16" aria-hidden="true"><use href="#i-copy"/></svg>Copier</button></div>
-              <ol class="petit soft">
-                <li>Claude → Paramètres → Connecteurs → Ajouter un connecteur personnalisé.</li>
-                <li>Colle l'adresse ci-dessus ; laisse <b>Client ID</b> et <b>secret</b> vides.</li>
-                <li>« Se connecter », puis « Autoriser » sur la page de cinéthèque.</li>
-              </ol>
-              <p class="soft" id="reg-mcp-pour"></p>
-              <div class="ligne reg-sec">
-                <button class="btn dn" type="button" id="reg-mcp-deco"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg>Déconnecter Claude</button>
-                <span class="statut" id="reg-mcp-deco-statut" role="status"></span>
-              </div>
-              <p class="muted petit">« Déconnecter Claude » coupe d'un coup tous les connecteurs déjà autorisés sur ce site : il faudra refaire « Se connecter ».</p>
-
-              <div class="reg-sec">
-                <div class="lbl-mono">Ancienne adresse (clé API) — en attendant la reconnexion</div>
-                <p class="soft">L'ancienne adresse <code>/mcp</code> avec sa clé dédiée marche encore. Une fois Claude reconnecté sur la nouvelle adresse, révoque la clé ci-dessous.</p>
-                <p>État : <b id="reg-mcp-statut">…</b></p>
-                <div class="ligne">
-                  <button class="btn" type="button" id="reg-mcp-gen"><svg class="i s18" aria-hidden="true"><use href="#i-key"/></svg>Générer une clé</button>
-                  <button class="btn dn" type="button" id="reg-mcp-revoquer">Révoquer</button>
-                </div>
-                <div id="reg-mcp-cle" hidden></div>
-              </div>
-            </section>
-            {% endif %}
-
-            <section class="reg-panneau" data-reg="reinitialiser" hidden>
-              <div class="zone-d">
-                <h3><svg class="i s22" aria-hidden="true"><use href="#i-alert"/></svg>Réinitialiser ma bibliothèque</h3>
-                <p>Efface <b>tous</b> tes titres, épisodes vus, visionnages, listes perso et ton journal. Les autres comptes ne sont pas touchés. Impossible à annuler.</p>
-                {% if is_super_admin %}<p>Une sauvegarde complète est d'abord téléchargée sur ton appareil.</p>{% endif %}
-                <div class="form reg-sec">
-                  <div><label class="lbl" for="reg-reset-mot">Pour confirmer, tape <b>RÉINITIALISER</b></label>
-                    <input id="reg-reset-mot" class="input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
-                  <div class="ligne"><button class="btn dn plein" type="button" id="reg-reset" disabled>Tout effacer</button>
-                    <span class="statut" id="reg-reset-statut" role="status"></span></div>
-                </div>
-              </div>
-            </section>
-          </div>
-        </div>
+        {% if page_initiale == "parametres" %}<div data-commun-parametres></div>{% endif %}
       </section>
 
       {# ============================================================== AIDE #}
@@ -648,7 +209,7 @@
               <ol><li>Crée un compte sur <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>.</li>
                 <li>Va dans <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Paramètres → API</a> et demande une clé « Developer ».</li>
                 <li>Copie la clé « API Key (v3 auth) ».</li>
-                <li>Colle-la dans <a href="#parametres/tmdb">Paramètres → Clé TMDB</a>.</li></ol></div></details>
+                <li>Colle-la dans <a href="#parametres/tmdb">Paramètres → TMDB</a>.</li></ol></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-plus"/></svg>Comment ajouter un film ou une série ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Touche la loupe (ou <span class="kbd">Ctrl K</span> sur ordinateur), tape le nom, puis choisis le titre. Sur sa fiche : « À voir plus tard » ou « Vu ».</p>
               <p>Depuis n'importe quelle affiche, le menu rapide fait la même chose sans ouvrir la fiche.</p></div></details>
@@ -671,7 +232,7 @@
               <p>Plus tard : retire le visionnage depuis la fiche (la croix à côté de la date pour un film, le rond de l'épisode pour une série).</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-info"/></svg>Que veut dire « S1 · É5 · 4 / 30 » sous une affiche ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>« S1 · É5 » est le prochain épisode à voir (saison 1, épisode 5). « 4 / 30 » : 4 épisodes vus sur les 30 déjà diffusés. Les épisodes à venir ne comptent pas.</p>
-              <p>La coche verte veut dire vu, le marque-page « à voir plus tard », la barre violette la progression d'une série.</p></div></details>
+              <p>La coche veut dire vu, le marque-page « à voir plus tard », la barre la progression d'une série.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-list"/></svg>Listes et découverte</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-listplus"/></svg>Comment ajouter un titre à une liste ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
@@ -682,7 +243,7 @@
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-tv"/></svg>Comment ne voir que ce qui est sur mes plateformes ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Indique tes abonnements dans <a href="#parametres/plateformes">Paramètres → Mes plateformes</a>. Ensuite, l'interrupteur « Sur mes plateformes » de Découvrir ne garde que ce qui est inclus, et un petit logo apparaît sur les affiches.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-bell"/></svg>Comment être prévenu d'une sortie au cinéma ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Dans Futur, touche la cloche d'un film : tu seras prévenu sur Discord le jour de sa sortie. Un second toucher retire l'alerte.</p></div></details>
+            <div class="rep"><p>Dans Futur, touche la cloche d'un film : tu seras prévenu sur Discord le jour de sa sortie (si tu es admin de la Passerelle). Un second toucher retire l'alerte.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-dice"/></svg>Je ne sais pas quoi regarder<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue.</p></div></details>
 
@@ -695,56 +256,38 @@
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-shield"/></svg>Compte et sécurité</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-lock"/></svg>Comment je me connecte ? J'ai oublié mon mot de passe<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>La connexion se fait sur la passerelle, la même pour tous les sites : cinéthèque n'a plus de mot de passe à lui. Mot de passe oublié, connexion Google, appareils : tout se règle dans <a href="{{ lien_mon_compte }}">ton compte Authentik</a>.</p>
-              <p><a href="#parametres/compte">Paramètres → Mon compte</a> montre avec quel compte tu es connecté et permet de te déconnecter.</p></div></details>
+            <div class="rep"><p>La connexion se fait sur la Passerelle, la même pour tous les sites : Ciné n'a pas de mot de passe à lui. Mot de passe oublié, appareils : tout se règle dans ton compte de la Passerelle.</p>
+              <p><a href="#parametres/compte">Paramètres → Mon compte</a> montre avec quel compte tu es connecté.</p></div></details>
+          <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-users"/></svg>Est-ce que les autres voient ma bibliothèque ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Non. Chaque personne a sa propre bibliothèque, ses listes, ses épisodes vus et ses alertes. Seul un admin peut « voir en tant que » quelqu'un, depuis Paramètres → Personnes.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-download"/></svg>Tes données</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-download"/></svg>Comment sauvegarder mes données ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>{% if is_super_admin %}<a href="#parametres/sauvegarde">Paramètres → Sauvegarde</a> télécharge un fichier avec toute ta bibliothèque. {% endif %}Archive complète, avec les affiches, depuis le serveur :</p>
-              <pre>sudo bash /opt/cinetheque/scripts/backup.sh</pre></div></details>
+            <div class="rep"><p>{% if is_super_admin %}<a href="#parametres/donnees">Paramètres → Mes données</a> télécharge un fichier avec toute ta bibliothèque, et sait la remettre (un ancien fichier de cinéthèque marche aussi). {% endif %}Le serveur entier est sauvegardé par le panel de la Passerelle.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-refresh"/></svg>Comment mettre à jour le site ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>{% if can('site_update') %}<a href="#parametres/site">Paramètres → Version et mise à jour</a> : un bouton, sans toucher à tes données. {% endif %}Depuis le serveur :</p>
-              <pre>sudo /opt/cinetheque/scripts/update-panel.sh</pre></div></details>
+            <div class="rep"><p>{% if is_super_admin %}<a href="#parametres/maj">Paramètres → Mise à jour</a>, ou {% endif %}le panel de la Passerelle : une sauvegarde est faite d'abord, et le site revient tout seul à la version d'avant s'il ne redémarre pas.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-chart"/></svg>Comment est calculé le temps total ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><pre>films vus × leur durée
 + épisodes vus × leur durée
 (chaque revisionnage compte)</pre>
               <p>Un épisode sans durée connue compte pour 42 minutes, un film pour 1 h 40.</p></div></details>
 
-          <div class="faq-g" id="aide-notifications"><svg class="i s16" aria-hidden="true"><use href="#i-bell"/></svg>Notifications Discord (botpanel)</div>
-          <details id="aide-botpanel"><summary><svg class="i acc" aria-hidden="true"><use href="#i-chat"/></svg>Comment configurer les notifications Discord ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep">
-              <p>cinéthèque envoie ses notifications par <b>botpanel</b>. À faire une seule fois :</p>
-              <ol><li>Dans botpanel, crée 3 notifications avec les modèles ci-dessous, et note le <b>slug</b> de chacune.</li>
-                <li>Dans {% if is_super_admin %}<a href="#parametres/notifications">Paramètres → Discord</a>{% else %}Paramètres → Discord{% endif %}, active l'envoi, indique l'adresse de botpanel et les 3 slugs, puis « Envoyer un test ».</li></ol>
-              <p>Le slug se choisit dans botpanel à la création de la notification, et se recopie à l'identique dans cinéthèque.</p>
-              <div class="modele-n"><div class="h"><svg class="i s18 acc" aria-hidden="true"><use href="#i-tv"/></svg>Nouvel épisode d'une série</div>
-                <div class="l"><span>Titre</span><code>📺 {var:serie}</code></div>
-                <div class="l"><span>Message</span><code>Nouvel épisode {var:code} — {var:titre|à regarder} 🍿</code></div>
-                <div class="l"><span>Variables</span><code>serie, code, titre, saison, episode</code></div></div>
-              <div class="modele-n"><div class="h"><svg class="i s18 acc" aria-hidden="true"><use href="#i-ticket"/></svg>Film au cinéma</div>
-                <div class="l"><span>Titre</span><code>🎬 {var:titre}</code></div>
-                <div class="l"><span>Message</span><code>C'est sorti — maintenant au {var:canal} ! 🎟️</code></div>
-                <div class="l"><span>Variables</span><code>titre, canal</code></div></div>
-              <div class="modele-n"><div class="h"><svg class="i s18 acc" aria-hidden="true"><use href="#i-film"/></svg>Film disponible en streaming</div>
-                <div class="l"><span>Titre</span><code>📺 {var:titre}</code></div>
-                <div class="l"><span>Message</span><code>Disponible en streaming sur {var:plateformes|une plateforme} 🎬</code></div>
-                <div class="l"><span>Variables</span><code>titre, plateformes</code></div></div>
-              <p><code>{var:nom|défaut}</code> affiche « défaut » quand la variable est vide.</p>
-              <p>Images : mets <code>{var:affiche}</code> dans « Large Image (URL) » pour la grande affiche, et <code>{var:logo}</code> dans « Thumbnail » pour le logo cinéthèque. <code>{var:image}</code> donne la vignette de l'épisode.</p>
-            </div></details>
+          <div class="faq-g" id="aide-notifications"><svg class="i s16" aria-hidden="true"><use href="#i-bell"/></svg>Notifications Discord</div>
+          <details id="aide-botpanel"><summary><svg class="i acc" aria-hidden="true"><use href="#i-chat"/></svg>Comment marchent les notifications ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Ciné les envoie par BotPanel, en passant par la Passerelle : un nouvel épisode d'une série que tu suis, un film sorti au cinéma, un film arrivé en streaming. Le bouton « Marquer vu » sous un épisode le coche dans ta bibliothèque.</p>
+              <p>Les messages se règlent dans BotPanel ; {% if is_super_admin %}<a href="#parametres/botpanel">Paramètres → BotPanel</a>{% else %}Paramètres → BotPanel{% endif %} montre ce que Ciné envoie.</p></div></details>
         </div>
       </section>
     </main>
 
     <footer class="pied">
-      <span>cinéthèque · ta bibliothèque de films et séries</span>
+      <span>Ciné · ta bibliothèque de films et séries</span>
       <span class="tmdb-attr">This product uses the TMDb API but is not endorsed or certified by TMDb.</span>
     </footer>
   </div>
 </div>
 
-{# ------------------------------------------- barre d'onglets en verre (N1) #}
+{# ------------------------------------------------- barre d'onglets (N1) #}
 <nav class="tabbar" id="tabbar" aria-label="Navigation">
   <a class="tab" href="#accueil" data-page="accueil"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-home"/></svg></span>Accueil</a>
   <a class="tab" href="#bibliotheque" data-page="bibliotheque"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-lib"/></svg></span>Biblio</a>
@@ -759,11 +302,9 @@
   "tmdb": tmdb_ok,
   "imp": impersonation is not none,
   "prefs": prefs,
-  "caps": {"maj": can('site_update'),
-           "comptes": can('account_management') or can('profiles')},
   "logout": url_for('pages.logout'),
-  "comptes": url_for('accounts.comptes_page'),
-  "moi": moi
+  "moi": moi,
+  "pageInitiale": page_initiale
 } | tojson }}</script>
 {% endblock %}
 {% block scripts %}

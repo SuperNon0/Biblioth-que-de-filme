@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — Découvrir : le catalogue TMDB par genre et tri, avec les
+   Ciné — Découvrir : le catalogue TMDB par genre et tri, avec les
    filtres rangés dans un petit menu (D1 : « 2020 et + », « Moins de 2 h »,
    note, plateforme, pays) et l'interrupteur « Sur mes plateformes » gardé
    dans la barre (D4). Les choix restent sur cet appareil.

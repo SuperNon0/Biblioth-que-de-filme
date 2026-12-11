@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Génère les icônes d'app (écran d'accueil) pour chaque couleur d'accent.
+"""Génère une fois les icônes d'app de Ciné (écran d'accueil), à la couleur lavande.
 
 Outil de développement (nécessite Pillow : apt install python3-pil) :
     python3 scripts/generer-icones.py
-Produit panel/static/icones/<accent>-<taille>.png (180, 192, 512),
-<accent>-maskable-512.png (Android : dessin dans le cercle central de 80 %) et
-réécrit les icônes historiques (apple-touch-icon.png, icon-*.png) en « or ».
-Le site les sert sans connexion sur /icones/… et /apple-touch-icon-….png.
-Le serveur n'en a pas besoin : les PNG produits sont committés.
+Produit panel/static/icones/ : icone-192.png, icone-512.png, icone-maskable.png
+(Android : dessin dans le cercle central de 80 %), apple-touch-icon.png (180×180,
+sans transparence) et favicon.svg. Le kit de la Passerelle les sert sans
+connexion (/icone-192.png, /icone-512.png, /icone-maskable.png,
+/apple-touch-icon.png, /favicon.ico). La couleur de l'interface se choisit dans
+l'Apparence commune ; l'icône reste lavande. Les PNG produits sont committés.
 
 Dessin « plein cadre » : le clap occupe toute l'icône (fond = accent), sans
 coins arrondis ni marge sur les PNG, car iOS et Android arrondissent
@@ -16,13 +17,8 @@ eux-mêmes. Le SVG (onglet du navigateur) garde des coins arrondis.
 import os
 import sys
 
-# Mêmes valeurs que :root[data-accent] dans style.css (variante sombre).
+# Lavande, l'accent par défaut d'Encre (variante sombre) : accent, haut (plus clair), encre.
 ACCENTS = {
-    #           accent     haut (plus clair)  encre
-    "or":      ("#e8c547", "#f2d76a", "#14110a"),
-    "ambre":   ("#f0a64a", "#f6bf74", "#1a1206"),
-    "corail":  ("#ff7a59", "#ff9c82", "#2a0d05"),
-    "menthe":  ("#4fd1b5", "#7fe0cb", "#05211b"),
     "lavande": ("#a99bff", "#c4baff", "#120d2e"),
 }
 TAILLES = (180, 192, 512)
@@ -98,19 +94,18 @@ def maskable(accent, haut, encre, taille=512, part=0.62):
 
 
 def main():
-    racine = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "panel", "static")
-    dossier = os.path.join(racine, "icones")
+    """Les icônes de Ciné servies par le kit (lavande, l'accent par défaut)."""
+    dossier = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "panel", "static", "icones")
     os.makedirs(dossier, exist_ok=True)
-    for nom, (acc, haut, encre) in ACCENTS.items():
-        with open(os.path.join(dossier, f"{nom}.svg"), "w", encoding="utf-8") as fh:
-            fh.write(svg(acc, haut, encre) + "\n")
-        for t in TAILLES:
-            dessiner(acc, haut, encre, t).save(os.path.join(dossier, f"{nom}-{t}.png"), optimize=True)
-        maskable(acc, haut, encre).save(os.path.join(dossier, f"{nom}-maskable-512.png"), optimize=True)
-    # Icônes historiques (liens externes, Discord…) : version « or ».
-    for t, f in ((180, "apple-touch-icon.png"), (192, "icon-192.png"), (512, "icon-512.png")):
-        dessiner(*ACCENTS["or"], t).save(os.path.join(racine, f), optimize=True)
-    maskable(*ACCENTS["or"]).save(os.path.join(racine, "icon-maskable-512.png"), optimize=True)
+    acc, haut, encre = ACCENTS["lavande"]
+    with open(os.path.join(dossier, "favicon.svg"), "w", encoding="utf-8") as fh:
+        fh.write(svg(acc, haut, encre) + "\n")
+    dessiner(acc, haut, encre, 192).save(os.path.join(dossier, "icone-192.png"), optimize=True)
+    dessiner(acc, haut, encre, 512).save(os.path.join(dossier, "icone-512.png"), optimize=True)
+    # iPhone : 180×180, PNG plein, sans transparence (RGB).
+    dessiner(acc, haut, encre, 180).save(os.path.join(dossier, "apple-touch-icon.png"), optimize=True)
+    # Android : dessin dans le cercle central (marge de sécurité).
+    maskable(acc, haut, encre).save(os.path.join(dossier, "icone-maskable.png"), optimize=True)
     print("Icônes générées dans", os.path.normpath(dossier))
 
 

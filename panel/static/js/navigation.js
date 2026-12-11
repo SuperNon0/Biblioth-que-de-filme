@@ -1,9 +1,10 @@
 /* =========================================================================
-   cinéthèque — navigation : pages, menu de gauche (N2), barre d'onglets en
-   verre (N1), feuille « Plus » (N4) et recherche partout « Ctrl K » (N3).
+   Ciné — navigation : pages, menu de gauche (N2), barre d'onglets (N1),
+   feuille « Plus » (N4) et recherche partout « Ctrl K » (N3).
    Une page = une ancre (#accueil, #bibliotheque…) ; les sous-pages (une
-   liste, un réglage sur téléphone) s'empilent dans l'historique : le bouton
-   retour du téléphone y revient.
+   liste) s'empilent dans l'historique : le bouton retour du téléphone y
+   revient. Paramètres est une vraie adresse, /parametres (page commune de
+   la Passerelle) : là, l'ancre appartient aux sections (#tmdb, #apparence…).
    ========================================================================= */
 "use strict";
 
@@ -11,6 +12,8 @@ const PAGES = ["accueil", "bibliotheque", "decouvrir", "futur", "listes", "profi
 const NOMS_PAGES = { accueil: "Accueil", bibliotheque: "Bibliothèque", decouvrir: "Découvrir", futur: "Futur",
   listes: "Listes", profil: "Profil", parametres: "Paramètres", aide: "Aide" };
 const PAGES_PLUS = new Set(["listes", "profil", "parametres", "aide"]);
+/* Sur /parametres : la page commune ; les autres écrans sont sur « / ». */
+const SUR_PARAMETRES = CT.pageInitiale === "parametres";
 /* Chaque page s'inscrit ici : Pages.x = { afficher(sous, {change}) }. */
 const Pages = {};
 
@@ -26,16 +29,25 @@ const Nav = {
 
   aller(page, { sous = null, url = true } = {}) {
     if (!PAGES.includes(page)) page = "accueil";
+    // Changer d'adresse : Paramètres vit sur /parametres, le reste sur « / ».
+    if (page === "parametres" && !SUR_PARAMETRES) {
+      location.href = "/parametres" + (sous ? "#" + encodeURIComponent(sous) : "");
+      return;
+    }
+    if (page !== "parametres" && SUR_PARAMETRES) {
+      location.href = `/#${page}${sous ? "/" + sous : ""}`;
+      return;
+    }
     const change = page !== this.page;
     if (change && this.page) this._defil[this.page] = scrollY;
     if (change) {
       $$(".page").forEach((p) => p.classList.toggle("on", p.dataset.page === page));
       this.page = page;
       majNavActive();
-      document.title = page === "accueil" ? "cinéthèque" : `${NOMS_PAGES[page]} · cinéthèque`;
+      document.title = page === "accueil" ? "Ciné" : `${NOMS_PAGES[page]} · Ciné`;
     }
     this.sous = sous;
-    if (url) history.replaceState(history.state, "", `#${page}${sous ? "/" + sous : ""}`);
+    if (url && !SUR_PARAMETRES) history.replaceState(history.state, "", `#${page}${sous ? "/" + sous : ""}`);
     const mod = Pages[page];
     if (mod && mod.afficher) {
       try { mod.afficher(sous, { change }); } catch (e) { console.error(e); }
@@ -80,7 +92,8 @@ function majNavActive() {
 document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest('a[href^="#"]');
-  if (!a) return;
+  // Sur /parametres, les ancres de la page commune (#tmdb…) sont les siennes.
+  if (!a || (SUR_PARAMETRES && a.closest("[data-commun-parametres]"))) return;
   const { page, sous } = lireHash(a.getAttribute("href"));
   if (!page) return;
   e.preventDefault();
@@ -88,6 +101,7 @@ document.addEventListener("click", (e) => {
 });
 /* Adresse modifiée à la main. */
 addEventListener("hashchange", () => {
+  if (SUR_PARAMETRES) return;
   const { page, sous } = lireHash();
   if (!page || (page === Nav.page && sous === Nav.sous)) return;
   Nav.lien(page, sous);
@@ -132,19 +146,10 @@ async function afficherVersion() {
 }
 
 /* ----------------------------------------------------- feuille « Plus » (N4) */
-async function deconnecter() {
-  await purgeShell();
-  const f = document.createElement("form");
-  f.method = "post";
-  f.action = CT.logout || "/logout";
-  document.body.append(f);
-  f.submit();
+/* Se déconnecter : de tous les sites, par la Passerelle. */
+function deconnecter() {
+  location.href = CT.logout || "/logout";
 }
-document.addEventListener("submit", (e) => {
-  if (!e.target.matches(".form-deco")) return;
-  e.preventDefault();
-  deconnecter();
-});
 
 function ouvrirPlus() {
   feuille({
@@ -156,17 +161,12 @@ function ouvrirPlus() {
         <a class="qt" href="#aide">${ic("help", "s22")}Aide</a>
       </div>
       <div class="liste-r">
-        ${CAPS.comptes ? `<a class="li" href="${esc(CT.comptes)}"><span class="li-ic">${ic("users")}</span><span class="tx">Comptes et profils<small>Accès, « voir en tant que »</small></span>${ic("chev", "s18 muted")}</a>` : ""}
-        ${CAPS.maj ? `<a class="li" href="#parametres/site"><span class="li-ic">${ic("refresh")}</span><span class="tx">Mettre à jour le site<small data-plus-ver>Version…</small></span>${ic("chev", "s18 muted")}</a>` : ""}
+        ${SUPER_ADMIN ? `<a class="li" href="#parametres/personnes"><span class="li-ic">${ic("users")}</span><span class="tx">Personnes<small>Qui utilise Ciné, « voir en tant que »</small></span>${ic("chev", "s18 muted")}</a>` : ""}
         <button type="button" class="li" data-deco><span class="li-ic">${ic("logout")}</span><span class="tx">Se déconnecter${CT.moi ? `<small>${esc(CT.moi)}</small>` : ""}</span></button>
       </div>`,
   }).el.addEventListener("click", (e) => {
     if (e.target.closest("[data-deco]")) deconnecter();
   });
-  chargerVersion().then((v) => {
-    const el = $("[data-plus-ver]");
-    if (el) el.textContent = `Version installée : ${v.version}`;
-  }).catch(() => {});
 }
 
 /* ------------------------------------------------ recherche partout (N3) */
@@ -176,6 +176,7 @@ const COMMANDES = [
   { t: "Nouvelle liste", s: "Créer une liste", i: "listplus", f: () => nouvelleListe() },
   { t: "Paramètres", s: "Tous les réglages", i: "gear", f: () => Nav.lien("parametres") },
   { t: "Apparence", s: "Couleur d'accent, thème clair ou sombre", i: "palette", mots: "couleur theme sombre clair", f: () => Nav.lien("parametres", "apparence") },
+  { t: "Affichage", s: "Taille des affiches, page d'accueil", i: "grid", mots: "affiches accueil rangees", f: () => Nav.lien("parametres", "affichage") },
   { t: "Mes plateformes", s: "Tes abonnements de streaming", i: "tv", si: () => SUPER_ADMIN, f: () => Nav.lien("parametres", "plateformes") },
   { t: "Que regarder ?", s: "Au hasard dans « À voir plus tard »", i: "dice", mots: "hasard roulette", f: () => ouvrirRoulette("library") },
   { t: "Ajouter un titre absent de TMDB", s: "Ajout manuel", i: "edit", mots: "manuel", f: () => ajoutManuel() },
@@ -192,7 +193,7 @@ let palette = null;
 function ouvrirPalette(texte = "") {
   if (palette) { palette.champ.focus(); return; }
   const voile = document.createElement("div");
-  voile.className = "voile flou";
+  voile.className = "voile";
   const el = document.createElement("div");
   el.className = "palette";
   el.setAttribute("role", "dialog");

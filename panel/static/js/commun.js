@@ -1,8 +1,8 @@
 /* =========================================================================
-   cinéthèque — outils communs (JavaScript sans dépendance ni compilation).
-   Chargé en premier : sélecteurs, appels d'API, dates, messages avec
-   « Annuler », couches (fiche, feuilles, menus) liées au bouton retour du
-   téléphone, confirmations, bulles « ? », préférences d'affichage.
+   Ciné — outils communs (JavaScript sans dépendance ni compilation).
+   Chargé en premier : sélecteurs, appels d'API, dates, préférences
+   d'affichage. Messages, feuilles, confirmations, couches et bulles « ? »
+   viennent d'Encre (interface commune, /commun/v1/commun.js).
    Les fichiers suivants partagent la portée globale des scripts classiques ;
    le démarrage se fait dans demarrage.js, chargé en dernier.
    ========================================================================= */
@@ -17,7 +17,6 @@ const CT = (() => {
   catch (_) { return {}; }
 })();
 const SUPER_ADMIN = !!CT.superAdmin;
-const CAPS = CT.caps || {};
 
 const ecranOrdi = () => matchMedia("(min-width: 1000px)").matches;
 const ecranLarge = () => matchMedia("(min-width: 760px)").matches;
@@ -84,7 +83,7 @@ async function api(path, { method = "GET", body, signal } = {}) {
   if (resp.status === 401) { reloadForLogin(); throw new Error("Session expirée."); }
   let data = {};
   try { data = await resp.json(); } catch (_) { /* réponse vide */ }
-  if (!resp.ok) throw new Error(data.error || `Erreur ${resp.status}`);
+  if (!resp.ok) throw new Error(data.erreur || data.error || `Erreur ${resp.status}`);
   return data;
 }
 
@@ -151,338 +150,47 @@ function pluriel(n, mot, motPluriel = mot + "s") {
 }
 const codeEp = (s, e) => `S${s} · É${e}`;
 
-/* -------------------------------------------- messages avec « Annuler » (Q3) */
-/* toast(texte, {annuler: jeton, apres}) : « Annuler » reste 5 s ; il rejoue
-   le jeton côté serveur puis appelle apres() pour remettre l'écran à jour. */
-function toast(message, { annuler = null, erreur = false, apres = null, duree = 0 } = {}) {
-  const zone = $("#toasts");
-  if (!zone) return null;
-  const el = document.createElement("div");
-  el.className = "toast" + (erreur ? " err" : "");
-  el.setAttribute("role", erreur ? "alert" : "status");
-  el.innerHTML = `${ic(erreur ? "alert" : "check")}<span class="tx"></span>`;
-  el.querySelector(".tx").textContent = message;
-  let fini = false;
-  const fermer = () => {
-    if (fini) return;
-    fini = true;
-    el.classList.add("sort");
-    setTimeout(() => el.remove(), 220);
-  };
-  if (annuler) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "a";
-    b.textContent = "Annuler";
-    b.addEventListener("click", async () => {
-      b.disabled = true;
-      try {
-        // Une fonction : annulation faite sur place. Plusieurs jetons (action
-        // groupée) : annulés du plus récent au plus ancien.
-        if (typeof annuler === "function") await annuler();
-        else for (const jeton of (Array.isArray(annuler) ? [...annuler].reverse() : [annuler])) {
-          await api("/api/undo", { method: "POST", body: { jeton } });
-        }
-        fermer();
-        toast("Annulé");
-        if (apres) apres();
-      } catch (e) { fermer(); toastErr(e); }
-    });
-    el.append(b);
-    el.insertAdjacentHTML("beforeend", `<span class="tm"><i></i></span>`);
+/* ------------------------------------- outils de la charte Encre (commun.js) */
+/* Messages, feuilles, confirmations, questions, couches, bulles « ? » : ceux
+   d'Encre (chargé par /commun/v1/commun.js dans l'en-tête). Ciné garde ses
+   noms courts pour ne pas réécrire chaque écran. */
+const Couches = Encre.Couches;
+const feuille = Encre.feuille;
+const confirmer = Encre.confirmer;
+const demander = Encre.demander;
+const toastErr = Encre.toastErr;
+const occupe = Encre.occupe;
+const copier = Encre.copier;
+const animerEntree = Encre.animerEntree;
+const BULLES = Encre.bulles;
+const ouvrirBulle = Encre.ouvrirBulle;
+const fermerBulle = Encre.fermerBulle;
+
+/* toast(texte, {annuler, apres}) : annuler peut être un jeton du serveur (ou
+   une liste de jetons, action groupée, annulés du plus récent au plus ancien),
+   ou une fonction. Le message et son « Annuler » sont ceux d'Encre. */
+function toast(message, opts = {}) {
+  const { annuler = null } = opts;
+  if (annuler && typeof annuler !== "function") {
+    const jetons = Array.isArray(annuler) ? [...annuler].reverse() : [annuler];
+    opts = { ...opts, annuler: async () => {
+      for (const jeton of jetons) await api("/api/undo", { method: "POST", body: { jeton } });
+    } };
   }
-  while (zone.children.length >= 3) zone.firstElementChild.remove();
-  zone.append(el);
-  setTimeout(fermer, duree || (annuler ? 5000 : erreur ? 4500 : 2600));
-  return { fermer };
+  return Encre.toast(message, opts);
 }
-const toastErr = (e) => toast(e && e.message ? e.message : String(e), { erreur: true });
-
-/* Un bouton à la fois (Q4) : grisé + roue qui tourne jusqu'à la réponse ; un
-   double appui ne renvoie plus la requête (épisode compté deux fois…). */
-async function occupe(btn, fn) {
-  if (btn && btn.dataset.occupe) return undefined;
-  if (btn) {
-    btn.dataset.occupe = "1";
-    btn.classList.add("occupe");
-    btn.setAttribute("aria-busy", "true");
-  }
-  try { return await fn(); }
-  finally {
-    if (btn) {
-      delete btn.dataset.occupe;
-      btn.classList.remove("occupe");
-      btn.removeAttribute("aria-busy");
-    }
-  }
-}
-
-/* ------------------------------- couches et bouton retour du téléphone (F7) */
-/* Chaque fiche, feuille, menu ou recherche ouverte ajoute une entrée à
-   l'historique : le bouton retour du téléphone la referme au lieu de quitter
-   l'app. Fermer depuis l'écran (croix, voile, Échap) recule d'autant. */
-const Couches = {
-  pile: [],
-  _attente: [],     // promesses de fermeture en cours (history.go asynchrone)
-  _differes: [],    // ouvertures/fermetures demandées pendant un retour
-  apresPop: null,
-
-  init() {
-    const st = history.state || {};
-    history.replaceState({ ...st, n: 0 }, "", location.href);
-    addEventListener("popstate", (e) => this._pop(e));
-  },
-  get ouvertes() { return this.pile.length; },
-  _niveau() { return (history.state && history.state.n) || 0; },
-
-  /* vue : sous-page (détail d'une liste, d'un réglage) qui ne bloque pas le
-     défilement et ne cache pas la barre d'onglets. */
-  ouvrir(fermer, { url = null, el = null, vue = false } = {}) {
-    const c = { n: null, fermer, url, el, vue, annule: false };
-    this.pile.push(c);
-    const pousser = () => {
-      if (c.annule) return;
-      c.n = this._niveau() + 1;
-      history.pushState({ n: c.n }, "", c.url || location.href);
-    };
-    if (this._attente.length) this._differes.push(pousser); else pousser();
-    this._maj();
-    return c;
-  },
-
-  /* Ferme une couche (et celles au-dessus) ; se résout une fois fermée. */
-  fermer(c = this.pile[this.pile.length - 1]) {
-    if (!c || !this.pile.includes(c)) return Promise.resolve();
-    if (this._attente.length) {
-      return new Promise((res) => this._differes.push(() => this.fermer(c).then(res)));
-    }
-    if (c.n === null) {
-      c.annule = true;
-      this._retirer(this.pile.indexOf(c));
-      return Promise.resolve();
-    }
-    const pas = this._niveau() - c.n + 1;
-    if (pas <= 0) {                     // historique incohérent : on ferme sur place
-      this._retirer(this.pile.indexOf(c));
-      return Promise.resolve();
-    }
-    return new Promise((res) => { this._attente.push(res); history.go(-pas); });
-  },
-  fermerTout() { return this.pile.length ? this.fermer(this.pile[0]) : Promise.resolve(); },
-
-  _retirer(i) {
-    const parties = this.pile.splice(i);
-    for (let k = parties.length - 1; k >= 0; k--) parties[k].fermer();
-    this._maj();
-  },
-  _pop(e) {
-    const n = (e.state && e.state.n) || 0;
-    for (let i = this.pile.length - 1; i >= 0; i--) {
-      const c = this.pile[i];
-      if (c.n !== null && c.n > n) { this.pile.splice(i, 1); c.fermer(); }
-    }
-    this._maj();
-    this._attente.splice(0).forEach((r) => r());
-    this._differes.splice(0).forEach((f) => f());
-    if (this.apresPop) this.apresPop(e);
-  },
-  _maj() {
-    const ouvert = this.pile.some((c) => !c.vue);
-    document.body.classList.toggle("overlay-ouvert", ouvert);
-    document.body.classList.toggle("verrou", ouvert);
-  },
-};
-
-/* ------------------------------------------------ feuilles du bas, fenêtres */
-/* Sur téléphone, une feuille qui monte du bas ; sur grand écran, une fenêtre
-   centrée. Renvoie {el, corps, fermer()}. */
-function feuille({ titre = "", html = "", large = false, classe = "", surFermer = null } = {}) {
-  const voile = document.createElement("div");
-  voile.className = "voile";
-  const el = document.createElement("div");
-  el.className = "feuille" + (large ? " large" : "") + (classe ? " " + classe : "");
-  el.setAttribute("role", "dialog");
-  el.setAttribute("aria-modal", "true");
-  el.tabIndex = -1;
-  el.innerHTML = `<div class="grab" aria-hidden="true"></div>${titre ? `<div class="feuille-t"><span class="tt">${titre}</span><span class="esp"></span>
-      <button type="button" class="ib" data-fermer aria-label="Fermer">${ic("x")}</button></div>` : ""}
-    <div class="feuille-c">${html}</div>`;
-  if (titre) el.setAttribute("aria-label", el.querySelector(".tt").textContent);
-  const avant = document.activeElement;
-  document.body.append(voile, el);
-  let ferme = false;
-  const retirer = () => {
-    if (ferme) return;
-    ferme = true;
-    voile.classList.add("sort");
-    el.classList.add("sort");
-    setTimeout(() => { voile.remove(); el.remove(); }, 230);
-    if (avant && avant.focus && document.contains(avant)) avant.focus({ preventScroll: true });
-    if (surFermer) surFermer();
-  };
-  const couche = Couches.ouvrir(retirer, { el });
-  const f = {
-    el, corps: el.querySelector(".feuille-c"),
-    fermer: () => (ferme ? Promise.resolve() : Couches.fermer(couche)),
-    get ferme() { return ferme; },
-  };
-  voile.addEventListener("click", () => f.fermer());
-  el.addEventListener("click", (e) => { if (e.target.closest("[data-fermer]")) f.fermer(); });
-  glisserPourFermer(el, () => f.fermer());
-  setTimeout(() => {
-    const cible = el.querySelector("[autofocus]") || (ecranLarge() ? el.querySelector("input:not([type=checkbox]), textarea") : null);
-    (cible || el).focus({ preventScroll: true });
-  }, 60);
-  return f;
-}
-
-/* Tirer la feuille vers le bas (par sa poignée ou son titre) la referme. */
-function glisserPourFermer(el, fermer) {
-  let y0 = null, dy = 0;
-  el.addEventListener("pointerdown", (e) => {
-    if (ecranLarge() || !e.target.closest(".grab, .feuille-t")) return;
-    if (e.target.closest("button")) return;
-    y0 = e.clientY; dy = 0;
-    el.style.transition = "none";
-  });
-  el.addEventListener("pointermove", (e) => {
-    if (y0 === null) return;
-    dy = Math.max(0, e.clientY - y0);
-    el.style.transform = `translateY(${dy}px)`;
-  });
-  const fin = () => {
-    if (y0 === null) return;
-    y0 = null;
-    el.style.transition = "";
-    el.style.transform = "";
-    if (dy > 90) fermer();
-  };
-  el.addEventListener("pointerup", fin);
-  el.addEventListener("pointercancel", fin);
-}
-
-/* Confirmation intégrée (V6) : jamais de confirm() du navigateur, qui grise
-   l'écran des apps installées sur iPhone. Se résout une fois la feuille fermée. */
-function confirmer(message, { ok = "Confirmer", danger = false, titre = "", detail = "" } = {}) {
-  return new Promise((resolve) => {
-    let rep = false;
-    const f = feuille({
-      titre: titre ? esc(titre) : "",
-      html: `<div class="conf"><p class="msg"></p>${detail ? `<p class="muted petit det"></p>` : ""}
-        <div class="bts"><button type="button" class="btn" data-non>Annuler</button>
-        <button type="button" class="btn ${danger ? "dn plein" : "pri"}" data-oui></button></div></div>`,
-      surFermer: () => resolve(rep),
-    });
-    f.el.querySelector(".msg").textContent = message;
-    if (detail) f.el.querySelector(".det").textContent = detail;
-    f.el.querySelector("[data-oui]").textContent = ok;
-    f.el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-oui]")) { rep = true; f.fermer(); }
-      else if (e.target.closest("[data-non]")) f.fermer();
-    });
-  });
-}
-
-/* Remplace prompt() (V6) : un champ dans une feuille. Se résout au texte, ou null. */
-function demander(titre, { label = "", valeur = "", placeholder = "", ok = "Valider" } = {}) {
-  return new Promise((resolve) => {
-    let rep = null;
-    const f = feuille({
-      titre: esc(titre),
-      html: `<form class="form"><label class="lbl" for="dm-champ"></label>
-        <input class="input" id="dm-champ" autocomplete="off" autofocus>
-        <div class="conf"><div class="bts"><button type="button" class="btn" data-non>Annuler</button>
-        <button type="submit" class="btn pri" data-oui></button></div></div></form>`,
-      surFermer: () => resolve(rep),
-    });
-    const champ = f.el.querySelector("#dm-champ");
-    f.el.querySelector(".lbl").textContent = label;
-    if (!label) f.el.querySelector(".lbl").remove();
-    champ.value = valeur;
-    champ.placeholder = placeholder;
-    f.el.querySelector("[data-oui]").textContent = ok;
-    f.el.querySelector("form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const v = champ.value.trim();
-      if (!v) { champ.focus(); return; }
-      rep = v;
-      f.fermer();
-    });
-    f.el.querySelector("[data-non]").addEventListener("click", () => f.fermer());
-  });
-}
-
-/* ----------------------------------------------------------- bulles « ? » */
-/* Bulle d'explication (T4). Texte dans BULLES[data-q] = {t, d, pre}, ou dans
-   les attributs data-t / data-d du bouton. */
-const BULLES = {};
-let bulleOuverte = null;
-function fermerBulle() {
-  if (!bulleOuverte) return;
-  bulleOuverte.q.setAttribute("aria-expanded", "false");
-  bulleOuverte.el.remove();
-  bulleOuverte = null;
-}
-function ouvrirBulle(q) {
-  const deja = bulleOuverte && bulleOuverte.q === q;
-  fermerBulle();
-  if (deja) return;
-  const info = BULLES[q.dataset.q] || { t: q.dataset.t || "", d: q.dataset.d || "" };
-  const el = document.createElement("div");
-  el.className = "bulle";
-  el.setAttribute("role", "tooltip");
-  el.innerHTML = (info.t ? `<b>${esc(info.t)}</b>` : "") + (info.d ? `<div>${esc(info.d)}</div>` : "")
-    + (info.pre ? `<div class="k">${esc(info.k || "Le calcul")}</div><pre>${esc(info.pre)}</pre>` : "");
-  document.body.append(el);
-  const r = q.getBoundingClientRect();
-  const w = el.offsetWidth, h = el.offsetHeight;
-  const x = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), innerWidth - w - 12);
-  let y = r.bottom + 8;
-  if (y + h > innerHeight - 12) y = Math.max(12, r.top - h - 8);
-  el.style.left = `${x}px`;
-  el.style.top = `${y}px`;
-  q.setAttribute("aria-expanded", "true");
-  bulleOuverte = { el, q };
-}
-document.addEventListener("click", (e) => {
-  const q = e.target.closest(".q");
-  if (q) {
-    e.preventDefault();
-    e.stopPropagation();
-    ouvrirBulle(q);
-    return;
-  }
-  if (bulleOuverte && !e.target.closest(".bulle")) fermerBulle();
-}, true);
-addEventListener("scroll", fermerBulle, { passive: true, capture: true });
-addEventListener("resize", fermerBulle);
-
-BULLES.accent = { t: "Couleur d'accent", d: "La couleur des boutons principaux, des onglets actifs et des titres mis en avant. Elle s'adapte au thème clair pour rester lisible." };
-BULLES.theme = { t: "Thème", d: "« Automatique » suit le réglage de ton appareil : clair en journée, sombre le soir. Tu peux aussi forcer l'un ou l'autre." };
 
 /* ---------------------------------------------------- préférences d'affichage */
-const PREFS = Object.assign({ accent: "lavande", theme: "auto", affiche: "m", legendes: true,
+/* Couleur et thème : Apparence commune (tous les sites). Ici, seulement ce qui
+   est propre à Ciné : taille des affiches, titres sous les affiches, vue de la
+   bibliothèque, carte « Reprendre », rangées de l'accueil. */
+const PREFS = Object.assign({ affiche: "m", legendes: true,
   vue_biblio: "grille", reprendre: "carte", rangees: [] }, CT.prefs || {});
-const _metasTheme = $$('meta[name="theme-color"]').map((m) => m.cloneNode());
 
 function appliquerPrefs() {
   const h = document.documentElement;
-  h.dataset.accent = PREFS.accent;
   h.dataset.affiche = PREFS.affiche;
   h.dataset.legendes = PREFS.legendes ? "1" : "0";
-  if (PREFS.theme === "sombre") h.dataset.theme = "dark";
-  else if (PREFS.theme === "clair") h.dataset.theme = "light";
-  else delete h.dataset.theme;
-  // Couleur de la barre du téléphone : le fond du thème choisi.
-  $$('meta[name="theme-color"]').forEach((m) => m.remove());
-  if (PREFS.theme === "auto") {
-    _metasTheme.forEach((m) => document.head.append(m.cloneNode()));
-  } else {
-    const m = document.createElement("meta");
-    m.name = "theme-color";
-    m.content = getComputedStyle(h).getPropertyValue("--bg").trim();
-    document.head.append(m);
-  }
 }
 
 async function enregistrerPrefs(patch, { message = "Enregistré" } = {}) {
@@ -493,8 +201,6 @@ async function enregistrerPrefs(patch, { message = "Enregistré" } = {}) {
     const r = await api("/api/prefs", { method: "POST", body: patch });
     Object.assign(PREFS, r.prefs || {});
     appliquerPrefs();
-    purgeShell();  // la page en cache porte l'ancien accent : on l'oublie
-    if ("accent" in patch) majIconesApp();
     if (message) toast(message);
     signaler("prefs", patch);
   } catch (e) {
@@ -503,29 +209,6 @@ async function enregistrerPrefs(patch, { message = "Enregistré" } = {}) {
     toastErr(e);
     throw e;
   }
-}
-
-/* Icônes d'app à la couleur de l'accent : onglet, manifeste (Android) et
-   icône d'écran d'accueil iPhone. Toutes sur des adresses que la passerelle
-   laisse passer sans connexion (/favicon-…, /manifest.webmanifest,
-   /apple-touch-icon-…) : le téléphone les lit sans cookie. */
-async function majIconesApp() {
-  const a = PREFS.accent;
-  const fav = $("#lien-favicon");
-  if (fav) fav.href = `/favicon-${a}.svg`;
-  const man = $("#lien-manifeste");
-  if (man) man.href = `/manifest.webmanifest?a=${a}`;
-  const ln = $("#lien-icone-app");
-  if (ln) ln.href = `/apple-touch-icon-${a}.png`;
-}
-
-/* Le service worker garde la page « / » pour démarrer vite : elle est retirée
-   du cache quand le compte ou les préférences changent. */
-async function purgeShell() {
-  if (!window.caches) return;
-  try {
-    await Promise.all((await caches.keys()).map(async (k) => (await caches.open(k)).delete("/")));
-  } catch (_) { /* Cache API indisponible */ }
 }
 
 /* -------------------------------------------------- petit cache local */
@@ -576,34 +259,6 @@ function platformType(nom) {
 }
 
 /* ------------------------------------------------------------- divers */
-async function copier(texte, btn) {
-  try {
-    await navigator.clipboard.writeText(texte);
-  } catch (_) {
-    const ta = document.createElement("textarea");
-    ta.value = texte;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
-    document.body.append(ta);
-    ta.select();
-    try { document.execCommand("copy"); } catch (__) { /* rien de plus à faire */ }
-    ta.remove();
-  }
-  if (btn) {
-    const avant = btn.innerHTML;
-    btn.innerHTML = `${ic("check", "s16")}Copié`;
-    setTimeout(() => { btn.innerHTML = avant; }, 1800);
-  }
-}
-
-/* Rejoue l'apparition en cascade des enfants d'un conteneur (T7). */
-function animerEntree(el) {
-  if (!el) return;
-  el.classList.remove("anim-in");
-  void el.offsetWidth;
-  el.classList.add("anim-in");
-}
-
 /* Appui long (B4, S2) : déclenche surAppui(el) après ~0,5 s sans bouger, et
    avale le clic qui suit pour ne pas ouvrir la fiche en plus. */
 let dernierPointeur = "mouse";
@@ -633,10 +288,3 @@ function appuiLong(racine, selecteur, surAppui, { delai = 480 } = {}) {
     if (dernierPointeur === "touch" && e.target.closest(selecteur)) e.preventDefault();
   });
 }
-
-/* Échap ferme la bulle, sinon la couche du dessus (fiche, feuille, menu…). */
-addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  if (bulleOuverte) { fermerBulle(); e.preventDefault(); return; }
-  if (Couches.ouvertes && !e.defaultPrevented) { e.preventDefault(); Couches.fermer(); }
-});

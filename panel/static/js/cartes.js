@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — affiches (C1 à C4), grilles, rangées qui défilent et
+   Ciné — affiches (C1 à C4), grilles, rangées qui défilent et
    squelettes de chargement (A4).
    Chaque titre affiché est gardé dans TITRES : la carte ne porte que sa clé.
    Le menu rapide et les mises à jour sur place (après un marquage ou un
@@ -95,7 +95,7 @@ function etiquetteStatut(t) {
   return "";
 }
 
-/* Badges (C1) : coche verte « vu », marque-page « à voir », barre violette de
+/* Badges (C1) : coche « vu », marque-page « à voir », barre de
    progression, date pour ce qui n'est pas encore sorti. */
 function badgesCarte(t, o = {}) {
   let h = "";

@@ -1,95 +1,112 @@
-"""Envoi des notifications : Discord (via botpanel).
+"""Notifications de Ciné : déclarées au kit, envoyées par le hub, puis BotPanel.
 
-- **Discord** : on appelle l'API de botpanel `POST {url}/api/notify` avec un
-  slug pré-configuré côté botpanel et des ``vars`` qui remplissent le modèle.
-  Aucun jeton requis.
+Ciné ne parle jamais à BotPanel directement : ``kit.notifier(...)`` envoie au
+hub de la Passerelle, qui envoie à BotPanel (module à la carte « BotPanel »,
+allumé ou coupé dans le hub). Ciné ne crée jamais une notification dans
+BotPanel : c'est Noë qui les crée, d'après Paramètres → BotPanel (« Exemple »).
 
-Toutes les fonctions lisent la configuration via ``settings_store`` : elles
-doivent donc être appelées dans un contexte d'application Flask.
+Les trois notifications existaient déjà dans BotPanel (``cinetheque_episode``,
+``cinetheque_cine``, ``cinetheque_streaming``) : elles gardent leurs noms courts
+(``episode``, ``cine``, ``streaming`` → ``cine_episode``… dans BotPanel) et
+**toutes leurs variables d'avant, avec les mêmes noms** (on peut en ajouter,
+jamais en retirer ni en renommer) :
+
+- episode   : serie, code, titre, saison, episode, affiche, image, logo (+ personne, id)
+- cine      : titre, canal, affiche, image, logo (+ personne)
+- streaming : titre, plateformes, affiche, image, logo (+ personne)
+
+Le bouton « Marquer vu » de la notification d'épisode lance l'action
+``episode_vu`` (par le hub, qui vérifie la signature de BotPanel) : l'épisode
+est marqué vu sur le compte de son propriétaire, comme le bouton de la fiche.
 """
-import json
 import logging
-import urllib.error
-import urllib.request
 
-import settings_store
+from passerelle_kit import ErreurOutil
+
+import db
 
 log = logging.getLogger("cinetheque.notifications")
 
-# Slug botpanel à utiliser selon le type d'événement.
-SLUG_KEYS = {
-    "episode": "botpanel_slug_episode",
-    "cine": "botpanel_slug_cine",
-    "streaming": "botpanel_slug_streaming",
-}
-
-# Logo du site (PNG public, hébergé sur GitHub → joignable par Discord). Envoyé
-# dans chaque notification comme variable {var:logo} : à mettre dans le champ
-# « Thumbnail » de botpanel pour une petite icône cinéthèque dans l'embed.
+# Logo du site (PNG public, sur GitHub → joignable par Discord), variable {var:logo}.
 LOGO_URL = ("https://raw.githubusercontent.com/SuperNon0/"
             "Biblioth-que-de-filme/main/panel/static/logo.png")
 
-
-def _post(url, data=None, headers=None, timeout=8):
-    req = urllib.request.Request(url, data=data, headers=headers or {}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status
+_kit = None
 
 
-def send_discord(kind, variables=None):
-    """Déclenche la notification botpanel correspondant au type d'événement.
+def declarer(kit):
+    """Déclare les trois notifications et l'action « Marquer vu » au kit."""
+    global _kit
+    _kit = kit
+    logo = {"logo": "Logo de Ciné (adresse)"}
+    kit.notification("episode", "Nouvel épisode",
+                     variables={"serie": "Nom de la série", "code": "S01E05", "titre": "Titre de l'épisode",
+                                "saison": "Numéro de saison", "episode": "Numéro de l'épisode",
+                                "personne": "La personne qui suit la série",
+                                "affiche": "Affiche de la série (adresse)", "image": "Image de l'épisode (adresse)",
+                                "id": "Numéro de l'épisode dans Ciné", **logo},
+                     message="📺 **{var:serie}** : nouvel épisode {var:code}",
+                     champs=[("Épisode", "{var:titre}", False), ("Saison", "{var:saison}"),
+                             ("Pour", "{var:personne}")],
+                     boutons=[("Marquer vu", "episode_vu")])
+    kit.notification("cine", "Film au cinéma",
+                     variables={"titre": "Titre du film", "canal": "Où il sort (cinéma)",
+                                "personne": "La personne qui a posé l'alerte", "affiche": "Affiche (adresse)",
+                                "image": "Affiche (adresse, comme affiche)", **logo},
+                     message="🎬 **{var:titre}** est sorti, maintenant au {var:canal}",
+                     champs=[("Pour", "{var:personne}")])
+    kit.notification("streaming", "Film en streaming",
+                     variables={"titre": "Titre du film", "plateformes": "Où le voir",
+                                "personne": "La personne qui a posé l'alerte", "affiche": "Affiche (adresse)",
+                                "image": "Affiche (adresse, comme affiche)", **logo},
+                     message="📺 **{var:titre}** est disponible en streaming",
+                     champs=[("Où", "{var:plateformes}"), ("Pour", "{var:personne}")])
 
-    Contrat botpanel : ``POST {url}/api/notify`` avec ``{"id": slug, "vars": {…}}``.
-    Le contenu du message est le template configuré côté botpanel ; les ``vars``
-    remplissent ses emplacements ``{var:nom}``. Aucun jeton requis.
-    """
-    if not settings_store.get("notif_discord_enabled"):
+    @kit.action("episode_vu", "Marquer l'épisode vu", donnees={"id": "Numéro de l'épisode"})
+    def episode_vu(d, qui):
+        return marquer_episode_vu(d.get("id"), qui)
+
+
+def actif():
+    """Le module BotPanel est allumé pour Ciné (dans le hub)."""
+    return bool(_kit is not None and _kit.actif("botpanel"))
+
+
+def envoyer(slug, **variables):
+    """Envoie une notification par le hub. Vrai seulement si l'envoi a marché
+    (on ne marque « notifié » qu'à cette condition)."""
+    if _kit is None:
         return False
-    base = (settings_store.get("botpanel_url") or "").rstrip("/")
-    slug = settings_store.get(SLUG_KEYS.get(kind, "")) or ""
-    if not base or not slug:
-        return False
-    payload = json.dumps({"id": slug, "vars": variables or {}}).encode()
+    variables.setdefault("logo", LOGO_URL)
     try:
-        _post(f"{base}/api/notify", data=payload,
-              headers={"Content-Type": "application/json"})
-        return True
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        log.warning("Envoi Discord (botpanel) échoué : %s", exc)
+        ok, message = _kit.notifier(slug, attendre=True, **variables)
+    except Exception as exc:  # noqa: BLE001 - une notification ne casse jamais le cycle
+        log.warning("Notification %s non envoyée : %s", slug, exc)
         return False
-
-
-def notify(kind, title, message, variables=None):
-    """Envoie l'événement sur Discord (si activé). Renvoie les canaux OK.
-
-    ``title`` / ``message`` restent dans la signature pour la journalisation et
-    d'éventuels futurs canaux ; Discord est piloté par ``kind`` + ``variables``
-    (namespace ``vars`` côté botpanel). On ajoute automatiquement ``logo`` à
-    toutes les notifications.
-    """
-    vars_ = dict(variables or {})
-    vars_.setdefault("logo", LOGO_URL)
-    ok = []
-    if send_discord(kind, vars_):
-        ok.append("discord")
+    if not ok:
+        log.warning("Notification %s non envoyée : %s", slug, message)
     return ok
 
 
-def test():
-    """Envoie une notification de test sur les canaux activés.
-
-    Pour Discord, on choisit le **premier slug configuré** (épisode, ciné ou
-    streaming) : le test fonctionne quel que soit celui qu'on a rempli. Les
-    variables couvrent tous les modèles pour que n'importe lequel s'affiche.
-    """
-    kind = next((k for k in ("episode", "cine", "streaming")
-                 if settings_store.get(SLUG_KEYS[k])), "episode")
-    return notify(
-        kind, "cinéthèque — test",
-        "🎬 Notification de test depuis cinéthèque. Tout fonctionne !",
-        {"serie": "Série de test", "code": "S01E01",
-         "titre": "Épisode pilote", "saison": "1", "episode": "1",
-         "canal": "cinéma", "plateformes": "Netflix", "type": "test",
-         # Affiche d'exemple (publique TMDB) pour tester l'image dans botpanel.
-         "affiche": "https://image.tmdb.org/t/p/w500/qhb1qOilapbapxWQn9jtRCMwXJF.jpg",
-         "image": "https://image.tmdb.org/t/p/w500/qhb1qOilapbapxWQn9jtRCMwXJF.jpg"})
+def marquer_episode_vu(ident, qui=""):
+    """Action du bouton « Marquer vu » : l'épisode, sur le compte de son propriétaire."""
+    try:
+        ep_id = int(str(ident).strip())
+    except (TypeError, ValueError):
+        raise ErreurOutil("Numéro d'épisode illisible.") from None
+    ep = db.q1("""SELECT e.id, e.saison, e.numero, e.vu, t.titre, t.compte_id
+                  FROM episodes e JOIN titres t ON t.id = e.titre_id WHERE e.id = ?""", (ep_id,))
+    if not ep:
+        raise ErreurOutil("Cet épisode n'est plus dans Ciné.")
+    code = f"S{ep['saison']:02d}E{ep['numero']:02d}"
+    if ep["vu"]:
+        return f"👍 {ep['titre']} {code} était déjà marqué vu."
+    import auth
+    from services import mcp_tools
+    compte = auth.get_compte(ep["compte_id"])
+    statut, data = mcp_tools.api("POST", f"/api/episode/{ep_id}/toggle", body={"action": "seen"},
+                                 compte_id=compte["id"])
+    if statut >= 400:
+        raise ErreurOutil((data or {}).get("error") or f"Ciné a répondu {statut}.")
+    db.audit("botpanel_episode_vu", acteur=f"botpanel:{qui}"[:80], cible=str(ep_id))
+    return f"✅ {ep['titre']} {code} marqué vu."

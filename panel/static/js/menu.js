@@ -1,5 +1,5 @@
 /* =========================================================================
-   cinéthèque — actions sur un titre et menu rapide.
+   Ciné — actions sur un titre et menu rapide.
    Téléphone : toucher une affiche ouvre une feuille du bas (Q1) avec le gros
    bouton « Marquer S1 · É5 vu ». Ordinateur : le clic ouvre la fiche, le clic
    droit ou ⋯ ouvre un petit menu, et V / A / L / Entrée agissent sur
@@ -203,7 +203,6 @@ function ouvrirMenu(t, { depuis = null } = {}) {
     f.corps.innerHTML = `<div class="qh">
         <div class="aff">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</div>
         <div class="tx"><span class="ttl">${esc(t.titre)}</span><span>${esc(meta)}</span><span>${ligneEtat(t)}</span></div>
-        <button type="button" class="ib" data-fermer aria-label="Fermer">${ic("x")}</button>
       </div>
       ${grand}
       <div class="q-tuiles">

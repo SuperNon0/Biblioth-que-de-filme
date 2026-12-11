@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Vérifie qu'un site est bien branché derrière la passerelle.
+# (Ciné : depuis Claude, l'outil commun « site », action « verifier », fait la même vérification.)
 #
 #   ./verifier-site.sh <sous-domaine> <ip:port> [options]
 #
@@ -13,7 +14,7 @@
 # Exemple :  ./verifier-site.sh recettes 192.168.1.60:3000 --page-privee /api/moi
 set -uo pipefail
 
-[ $# -ge 2 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 SD="$1"; CIBLE="$2"; shift 2
 DOMAINE=""; CHEMINS="/api/notify"; PRIVEE=""; MCP=1
 while [ $# -gt 0 ]; do

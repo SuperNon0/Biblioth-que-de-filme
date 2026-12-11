@@ -1,126 +1,134 @@
-# cinéthèque — mémoire projet
+# Ciné — mémoire projet
 
-Bibliothèque personnelle de films et séries, auto-hébergée. **v2 : multi-comptes
-à données cloisonnées** (chaque compte a SA bibliothèque) derrière la
-passerelle Authentik de super-nono.cc (https://cine.super-nono.cc). Flask, thème « encre » (accent au choix, lavande par défaut), déploiement
-Proxmox, mise à jour auto-remplaçante.
+Bibliothèque personnelle de films et séries, auto-hébergée. **Multi-comptes à
+données cloisonnées** (chaque personne a SA bibliothèque), derrière la
+passerelle Authentik de super-nono.cc (https://cine.super-nono.cc). Depuis la
+**v31**, Ciné fait partie du **panel de la Passerelle** : kit
+`panel/passerelle_kit/`, Paramètres communs et charte Encre servis par le hub,
+mise à jour et sauvegarde par l'agent (`passerelle.json`). Flask, déploiement
+Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinetheque »).
 
 ## Stack
 
 - **Backend** : Python 3 + Flask (installable via `apt`).
 - **Base** : SQLite (`panel/db.py`), fichier unique, exportable.
-- **Front** : HTML + CSS + JS vanilla (aucun build, aucun framework front).
+- **Front** : HTML + CSS + JS vanilla (aucun build, aucun framework front),
+  par-dessus l'interface commune (`/commun/v1/commun.css` et `commun.js`).
 - **Données** : API TMDB (`panel/tmdb.py`, urllib, sans dépendance).
-- **Auth** : passerelle Authentik, kit `panel/passerelle_auth.py` (copié tel
-  quel, sans dépendance).
+- **Kit** : `panel/passerelle_kit/` (`passerelle_kit.py` + `passerelle_auth.py`),
+  copié tel quel depuis le dépôt SuperNon0/site. **Ne jamais modifier ses
+  fichiers** ; pour une nouvelle version, recopier tout le dossier.
 
-## Style : NE PAS CHANGER
+## Charte Encre (interface commune)
 
-Le style actuel (refonte v29, thème « encre », accents `data-accent`, clair/sombre)
-**ne doit pas changer**. Ne pas utiliser le kit « Encre » ni copier
-`design-encre/`. Toute nouvelle section réutilise les classes et composants
-existants de `style.css`, sans retoucher les feuilles de style existantes.
+- L'apparence (accent, thème clair/sombre, icône) se règle dans les
+  Paramètres communs : Ciné ne la gère plus.
+- `style.css` ne garde que ce qui est propre à Ciné (affiches, fiche, rangées) et
+  ses jetons (`--cols`, `--po-*`, `--img-voile*`, `--coeur`, `--sh-*`). Tout le
+  reste vient d'`encre.css` : réutiliser ses classes et composants.
+- **Pas de vert** (« vu » = l'accent), **pas d'effet verre** (barres opaques),
+  **un seul flou** (le fond de la fiche, `.fi-hero .fond`), explications dans des
+  bulles « ? » (`.q`), **un bouton principal au plus** par écran.
+- Composants : `Encre.feuille`, `Encre.menu`, `Encre.confirmer`, `toast`,
+  `Couches` (le bouton retour du téléphone referme feuilles et menus). Jamais
+  de `confirm()`, `alert()` ni `prompt()`.
 
-## Comptes (v30, derrière la passerelle)
+## Comptes
 
-- Identité : uniquement `passerelle_auth.utilisateur()` (voir la section
-  passerelle en bas) ; le compte du site est retrouvé **par e-mail en
-  minuscules** (`auth.compte_par_email`), créé à la première visite. Voir
-  `docs/passerelle.md`.
-- Rôles du site : `super_admin` et `membre` (pas tirés des groupes). Le
-  **dernier super-admin est indestructible**.
-- Site **« perso »** (`cap_account_management=off`) : compte inconnu créé **actif**.
+- Identité : uniquement par le kit (voir la section passerelle en bas) ;
+  `Kit(..., identite="plusieurs")`. Le compte du site est retrouvé **par e-mail
+  en minuscules** (`auth.compte_par_email`), créé actif à la première visite.
+- Rôles du site : `super_admin` et `membre`. Le **dernier super-admin est
+  indestructible**. Qui peut **entrer** : le hub.
 - **Cloisonnement** : `titres` et `listes` portent `compte_id` ; tout le reste
   hérite via `titre_id`. Chaque requête métier filtre par `auth.compte_courant_id()`
   (impersonation-aware). Écritures gardées par `_owns()`.
-- **Impersonation** (« voir en tant que ») : `cap_profiles=super_admin`, suivie
-  seulement si la personne réellement connectée est le super-admin qui l'a lancée.
-- Permissions `cap_*` : Paramètres → Accès (base), sinon `config.json`.
+- **Impersonation** (« voir en tant que », section Personnes) : super-admins,
+  suivie seulement si la personne réellement connectée est celle qui l'a lancée.
 - Sauvegarde datée de la base avant chaque migration de version :
   `data/sauvegardes/`. Aucune migration qui supprime ou réécrit des données
-  sans l'accord de Noë.
+  sans l'accord de Noë ; une colonne ou une table qui ne sert plus reste là.
 
 ## Architecture (`panel/`)
 
-- `app.py` — création de l'app Flask + enregistrement des blueprints.
-- `config.py` — config (`PANEL_CONFIG`, défauts, surcharge env, clés `cap_*`) + lecture du `.env` (`/etc/cinetheque/.env`).
-- `settings_store.py` — réglages de Paramètres, en base (`app_settings`, `reglage.<nom>`) : base > ancien settings.json > `.env` > config.json > défaut.
-- `passerelle_auth.py` — kit de la passerelle, copié tel quel (ne pas le réécrire).
+- `app.py` — app Flask, chemin du kit, anti-CSRF, blueprints.
+- `passerelle.py` — création du `Kit` (id `cine`), sections de Paramètres
+  (TMDB, Plateformes, Page d'accueil, Affichage, Entretien, Personnes),
+  outils MCP, notifications.
+- `config.py` — config (`PANEL_CONFIG`, défauts, surcharge env) + lecture du `.env` (`/etc/cinetheque/.env`).
+- `settings_store.py` — réglages propres à Ciné (TMDB, plateformes…).
 - `context.py` — accès partagé (config, client TMDB).
-- `auth.py` — compte par e-mail de la passerelle, appels internes du MCP
-  (jeton du processus), impersonation, `compte_courant_id()`, décorateurs.
-- `permissions.py` — capabilities par site (`off`/`membre`/`super_admin`).
-- `db.py` — SQLite par thread ; schéma `comptes`/`audit`/`app_settings` +
-  `compte_id` ; `bootstrap_accounts()` (amorce super-admin + migration) ; `audit()`.
+- `auth.py` — compte par e-mail, appels internes des outils MCP, impersonation,
+  `compte_courant_id()`, décorateurs.
+- `db.py` — SQLite par thread ; schéma, migrations, `audit()`.
 - `tmdb.py` — client de l'API TMDB.
-- `routes/` — `pages`, `auth_routes` (gateway), `accounts_routes` (comptes +
-  impersonation), `library`, `titles`, `discover`,
-  `lists`, `alerts`, `people`, `stats`, `settings`, `mcp` (serveur MCP sur
-  `/api/mcp` par OAuth du kit ; ancienne adresse `/mcp` à clé gardée le temps
-  de reconnecter Claude — voir `docs/mcp.md`).
-- `services/` — `posters`, `sync` (upsert par compte), `statistics` (par compte),
-  `notifications`, `scheduler`, `mcp_tools` (outils MCP = routes /api/*
-  rejouées en interne).
-- `static/` — `style.css` (jetons `:root`, accents `data-accent`, clair/sombre),
-  `js/` (scripts classiques sans compilation, portée globale partagée, chargés
-  dans l'ordre : `commun`, `cartes`, `menu`, `navigation`, `fiche`, `accueil`,
-  `bibliotheque`, `decouvrir`, `futur`, `listes`, `profil`, `parametres`,
-  `aide`, `demarrage` — tout démarrage dans `demarrage.js` ; `comptes.js` pour
-  la page Comptes), `fonts.css`, `logo.svg`, `favicon.svg`, `sw.js`.
-- `templates/` — `_base.html` (gabarit : préférences posées sur `<html>`),
-  `_icons.html` (icônes `#i-…`, `ic()` en JS), `_logo.html`, `index.html`,
-  `connexion.html` (401 sans passerelle), `bienvenue.html`, écrans d'auth (`demande`,
-  `attente`, `refus`, `bloque`), `comptes.html`.
+- `routes/` — `pages`, `accounts_routes` (Personnes + impersonation),
+  `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`,
+  `prefs`, `settings`.
+- `services/` — `posters`, `sync` (upsert par compte), `statistics`,
+  `donnees` (export / import du kit), `notifications` (déclarées au kit),
+  `scheduler` (toutes les 6 h), `mcp_tools` (outils `@kit.outil` = routes
+  /api/* rejouées en interne), `presets`, `undo`.
+- `static/` — `style.css`, `js/` (scripts classiques sans compilation, portée
+  globale partagée, chargés dans l'ordre : `commun`, `cartes`, `menu`,
+  `navigation`, `fiche`, `accueil`, `bibliotheque`, `decouvrir`, `futur`,
+  `listes`, `profil`, `parametres`, `aide`, `demarrage` — tout démarrage dans
+  `demarrage.js`), `icones/` (régénérées par `scripts/generer-icones.py`),
+  `logo.svg`, `logo.png`.
+- `templates/` — `_base.html`, `_icons.html` (icônes `#i-…`, `ic()` en JS),
+  `_logo.html`, `index.html` (toutes les pages ; `/parametres` y monte les
+  Paramètres communs).
+- `tests/` — essais pytest (outils MCP, export/import, notifications,
+  cloisonnement, garde d'identité, anti-CSRF).
 
 ## Conventions
 
 - Langue : français partout (UI, docs, commits).
-- Couleurs uniquement via les variables `:root` de `style.css`.
+- Couleurs uniquement via les variables de l'interface commune ou de `style.css`.
 - Endpoints dynamiques : JSON sous `/api/*`, `Cache-Control: no-store`.
-- Écritures `/api/*` : en-tête `X-Cinetheque: 1` exigé quand le navigateur
-  n'envoie pas `Sec-Fetch-Site` (anti-CSRF, `app.py`) — passer par `api()`
-  dans `js/commun.js`, et le poser dans tout `fetch` écrit à la main.
-- Front (refonte v29) : préférences d'affichage par compte (`/api/prefs`) ;
-  fiche, feuilles et menus passent par `Couches` (le bouton retour du
-  téléphone les referme) ; un titre changé est signalé par l'évènement
-  `ct:titre` et redessiné partout par `majCartes()` ; jamais de `confirm()`,
-  `alert()` ni `prompt()` : `confirmer()` / `demander()` ; chaque action
-  réversible propose « Annuler » (`toast(…, {annuler})`).
-- Service worker : le nom du cache suit `VERSION` — l'incrémenter à chaque
-  changement de front.
+- Écritures `/api/*` : en-tête `X-Cinetheque: 1` (ou `X-Site: 1`, celui de
+  l'interface commune) exigé quand le navigateur n'envoie pas `Sec-Fetch-Site`
+  (anti-CSRF, `app.py`) — passer par `api()` dans `js/commun.js`.
+- Préférences d'affichage par compte (`/api/prefs`) ; un titre changé est
+  signalé par l'évènement `ct:titre` et redessiné partout par `majCartes()` ;
+  chaque action réversible propose « Annuler » (`toast(…, {annuler})`).
+- Service worker : celui du kit (`/sw.js`). Incrémenter `VERSION` (et
+  `nouveautes.json`) à chaque changement.
 - Épisode « diffusé » : date ≤ aujourd'hui (fuseau `timezone`), ou sans date
   mais suivi d'un épisode diffusé — `sync.flag_diffuses()` / `sync.ep_diffuse_sql()`.
   Les marquages groupés et la progression ne comptent que ceux-là.
-- Secrets (`.env`, config.json, settings.json, mcp-oauth.json, base) jamais committés.
-- Liens CSS/JS : `asset('…')` dans les gabarits (`?v=<empreinte du contenu>`) ;
-  cache long seulement avec la bonne empreinte, sinon `no-cache`.
+- Secrets (`.env`, config.json, la base, `data/`) jamais committés.
+- Liens CSS/JS : `asset('…')` dans les gabarits (`?v=<empreinte du contenu>`).
 
 ## Vérifications avant commit
 
 ```bash
 python3 -m py_compile panel/*.py panel/routes/*.py panel/services/*.py
-for f in panel/static/js/*.js panel/static/sw.js; do node --check "$f"; done
+for f in panel/static/js/*.js; do node --check "$f"; done
 bash -n install.sh scripts/*.sh proxmox/*.sh
+python3 -m pytest -q panel/tests
 ```
 
 ## Déploiement
 
-- `install.sh` idempotent (utilisateur dédié, config, systemd, sudoers).
-- `scripts/update-panel.sh` : mise à jour GitHub (auto-remplaçante, détachée),
-  refusée si un `.py` ne compile pas ; `scripts/restart-check.sh` redémarre et
-  remet la version précédente si le site ne répond plus (`journalctl -t cinetheque-update`).
-- Code et scripts appartiennent à root (lecture seule pour le service) ; seul
-  `data/` est au compte `cinetheque`. Serveur : waitress si installé
-  (`python3-waitress`), sinon serveur Flask.
+- Le site **tourne depuis son dépôt** : `/opt/cinetheque` est un clone Git,
+  au compte `cinetheque` (plus de sudoers). Service
+  `systemd/cinetheque-panel.service`.
+- Mise à jour et sauvegarde : l'**agent de la Passerelle**, d'après
+  `passerelle.json` (racine du dépôt). Plus de bouton « Mettre à jour » dans
+  Ciné.
+- `install.sh` : nouvelle installation (clone, config, service).
+- `scripts/passer-au-panel.sh` : passage unique d'une installation v30 au
+  panel (garde `data/` et le `.env`, retour arrière automatique en cas d'échec).
 - `scripts/verifier-site.sh` (kit) : vérifie le branchement depuis le LXC de la passerelle.
-- `/sante` répond « ok » sans connexion (utilisé par `restart-check.sh`).
+- `/sante` répond « ok » sans connexion.
 - `proxmox/cinetheque-lxc.sh` : déploiement LXC en une commande.
+- L'agent ne touche jamais à `/etc/cinetheque/`.
 
 ## Hors périmètre
 
 Animés, notation/avis, notifications e-mail, statistiques par période,
-chronologie manuelle (remplacée par les listes). *(Le multi-utilisateurs,
-d'abord hors v1, est intégré en v2 — voir « Comptes » ci-dessus.)*
+chronologie manuelle (remplacée par les listes).
 
 ## Connexion : passerelle Authentik (super-nono.cc)
 
@@ -128,10 +136,10 @@ Ce site est publié derrière la passerelle de Noë (Authentik). Règles à resp
 
 - **Pas de page de connexion, pas de mot de passe, pas de Cloudflare Access** dans
   l'app. Authentik connecte les personnes avant qu'elles n'arrivent ici.
-- L'identité se lit **uniquement** avec `passerelle_auth.py` / `passerelle-auth.ts`
-  (copié tel quel dans le projet, ne pas le réécrire) : `utilisateur()` /
-  `lireUtilisateur()`. Ne jamais lire `X-Authentik-*` directement : ils ne valent
-  que si `X-Passerelle-Cle` correspond à `PASSERELLE_CLE`.
+- L'identité se lit **uniquement** par le kit (`passerelle_auth`, copié tel
+  quel). Ne jamais lire `X-Authentik-*` directement : ils ne valent que si
+  `X-Passerelle-Cle` est une clé acceptée (celle de `site.json`, sinon
+  `PASSERELLE_CLE`). Ne jamais affaiblir ce contrôle.
 - Une personne est identifiée par son **e-mail** (`X-Authentik-Email`), en minuscules.
   Admin = groupe « authentik Admins » (`u.admin`).
 - Pages : `@connexion_requise` ou `@admin_requis`. API appelées aussi par des
@@ -140,11 +148,10 @@ Ce site est publié derrière la passerelle de Noë (Authentik). Règles à resp
   Assistant, webhook) arrive **sans** Authentik : vérifier un jeton
   (`SERVICE_JETONS`, `Authorization: Bearer`) ou une signature HMAC
   (`signature_valide`). Jamais de chemin public qui modifie des données sans vérification.
-- **MCP (connecteur Claude)** : le site est son propre guichet OAuth (modèle
-  RecipeLog), voir `passerelle/docs/mcp-oauth.md`. Rien à créer dans Authentik.
-  - Flask : `brancher_mcp(app, nom="…")` puis `@mcp_requis` sur `/api/mcp`.
-    TypeScript : `guichetMcp(req, "…")` en tête du routeur, `accesMcp(req)` dans `/api/mcp`.
-    Ne pas réécrire l'OAuth, ne pas inventer de clé dans l'URL ni d'en-tête.
+- **MCP (connecteur Claude)** : servi par le kit (OAuth, `/api/mcp`), outils
+  déclarés par `@kit.outil` dans `services/mcp_tools.py` (voir `docs/mcp.md`).
+  Rien à créer dans Authentik. Ne pas réécrire l'OAuth, ne pas inventer de clé
+  dans l'URL ni d'en-tête.
   - Serveur MCP sur `/api/mcp` uniquement. Chemins publics dans le hub :
     `/api/mcp$`, `/api/mcp/oauth/inscription`, `/api/mcp/oauth/jeton`,
     `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`.
@@ -160,8 +167,8 @@ Ce site est publié derrière la passerelle de Noë (Authentik). Règles à resp
 - **Pages ouvertes à tous** (ex. salon de jeu par QR code, WebSocket) : chemins
   publics déclarés dans le hub, aucune lecture d'identité Authentik dessus,
   actions limitées, jamais d'action d'admin.
-- **Appli sur l'écran d'accueil** : `/manifest.webmanifest`, icônes dans `/icones/`,
-  `/apple-touch-icon.png` à la racine, entrée « Ajouter à l'écran d'accueil » dans
+- **Appli sur l'écran d'accueil** : servie par le kit (`/manifest.webmanifest`,
+  `/icone-*.png`, `/apple-touch-icon.png`), entrée « Ajouter à l'écran d'accueil » dans
   Réglages. Le hub laisse toujours passer ces chemins sans connexion (le téléphone
   les lit sans cookie) : ne les déplace pas, sinon le raccourci prend l'icône de la
   page de connexion.
@@ -169,7 +176,7 @@ Ce site est publié derrière la passerelle de Noë (Authentik). Règles à resp
   Lien « Mon compte » : `https://auth.super-nono.cc/if/user/`.
 - Tout nouveau chemin public doit être ajouté dans le hub (Sites → le site →
   Chemins ouverts sans connexion) et signalé à Noë.
-- Notifications : via BotPanel (`POST {BOTPANEL_URL}/api/notify`, adresse locale), jamais Discord en direct.
+- Notifications : `kit.notification` / `kit.notifier` → hub → BotPanel. Ciné ne parle jamais à BotPanel directement (voir `docs/notifications.md`).
 - Dev local : `PASSERELLE_CLE` vide + `PASSERELLE_DEV_EMAIL=...` (+ `PASSERELLE_DEV_ADMIN=1`).
 - Variables `.env` : `PASSERELLE_CLE`, `SERVICE_JETONS` (format `nom:jeton,nom2:jeton2`, jetons d'au moins 24 caractères).
 

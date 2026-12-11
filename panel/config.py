@@ -1,4 +1,4 @@
-"""Chargement de la configuration de cinéthèque.
+"""Chargement de la configuration de Ciné.
 
 La config est lue depuis le fichier JSON pointé par la variable
 d'environnement ``PANEL_CONFIG`` (défaut ``/etc/cinetheque/config.json``).
@@ -8,8 +8,8 @@ committée. Un fichier d'exemple (``config.example.json``) documente les champs.
 Les secrets de la passerelle (``PASSERELLE_CLE``, ``SERVICE_JETONS``…) sont dans
 un fichier ``.env`` (``/etc/cinetheque/.env`` en production, voir
 ``.env.example``), lu au démarrage par ``charger_env()``. Les réglages du site
-(clé TMDB, langue, pays, fuseau, notifications…) se changent dans la page
-Réglages : ce qui y est enregistré passe avant le ``.env`` et le config.json.
+(clé TMDB, langue, pays, fuseau) se changent dans la page Paramètres commune
+(kit de la Passerelle) ; plateformes et préférences restent en base.
 """
 import json
 import os
@@ -21,28 +21,20 @@ DEFAULTS = {
     "data_dir": "/opt/cinetheque/data",
     "db_file": "/opt/cinetheque/data/library.db",
     "posters_dir": "/opt/cinetheque/data/posters",
-    "source_dir": "/opt/cinetheque-src",
     "panel_service_name": "cinetheque-panel",
     "tmdb_api_key": "",
     "tmdb_language": "fr-FR",
     "tmdb_region": "FR",
     "timezone": "Europe/Paris",      # fuseau du « jour » (épisodes diffusés, alertes)
-    # --- Comptes (passerelle Authentik) -----------------------------------------
-    "superadmin_email": "",          # installation neuve : e-mail du premier super-admin
-    # Permissions par site — preset « perso » (données cloisonnées). Niveaux :
-    # "off" | "membre" | "super_admin". Modifiables dans Réglages → Accès.
-    "cap_account_management": "off",       # site perso : e-mail inconnu → compte auto actif
-    "cap_profiles": "super_admin",         # « voir en tant que » (impersonation)
-    "cap_site_update": "super_admin",      # bouton « Mettre à jour le site »
+    # Installation neuve : e-mail du premier compte (les admins viennent d'Authentik).
+    "superadmin_email": "",
 }
 
 # Surcharges possibles par variable d'environnement (systemd `Environment=` ou
 # shell), pratiques sans toucher au config.json. clé_config -> VAR_ENV.
 _ENV_OVERRIDES = {
     "superadmin_email": "SUPERADMIN_EMAIL",
-    "cap_account_management": "CAP_ACCOUNT_MANAGEMENT",
-    "cap_profiles": "CAP_PROFILES",
-    "cap_site_update": "CAP_SITE_UPDATE",
+    "panel_port": "PANEL_PORT",
 }
 
 
