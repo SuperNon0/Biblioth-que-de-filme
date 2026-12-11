@@ -19,7 +19,8 @@ Code : `panel/services/notifications.py` (déclaration, envoi, action) et
 
 Toutes les variables de la v30 sont gardées avec les mêmes noms (on peut en
 ajouter, jamais en retirer ni en renommer). Dans BotPanel, les anciennes
-notifications `cinetheque_*` sont à recréer sous les nouveaux noms `cine_*`.
+notifications `cinetheque_*` sont à **renommer** en `cine_*` (pas à recréer), puis
+compléter d'après « Exemple » (Paramètres → BotPanel de Ciné).
 
 ## Le bouton « Marquer vu »
 
