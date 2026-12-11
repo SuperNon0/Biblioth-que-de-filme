@@ -69,8 +69,8 @@ class OutilErreur(ErreurOutil):
 
 # ── Appel interne d'une route du site ────────────────────────────────────────
 def _compte_mcp():
-    """Compte au nom duquel agit le MCP : celui de la requête /api/mcp ou /mcp
-    (posé par routes/mcp.py), sinon le super-admin de base (Noë)."""
+    """Compte au nom duquel agit le MCP : celui de la requête /api/mcp
+    (posé par _emballer, au nom de la personne connectée à Claude), sinon le super-admin de base (Noë)."""
     cid = g.get("mcp_compte_id") if has_app_context() else None
     row = auth.get_compte(cid) if cid else None
     row = row or auth.base_admin_row()

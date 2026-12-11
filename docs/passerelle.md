@@ -1,73 +1,85 @@
-# Connexion par la passerelle Authentik (v30)
+# Ciné dans la Passerelle (v31)
 
-Depuis la v30, cinéthèque n'a **plus de connexion à lui** : pas de page de
-connexion, pas de mot de passe. Le site est publié derrière la passerelle de
-super-nono.cc (Authentik) à l'adresse **https://cine.super-nono.cc**.
-Authentik connecte la personne, puis la passerelle transmet la demande au site
-avec son identité.
+Ciné est publié derrière la passerelle de super-nono.cc (Authentik) à
+l'adresse **https://cine.super-nono.cc**, et fait partie du **panel** de la
+Passerelle depuis la v31 : il utilise le **kit** (`panel/passerelle_kit/`,
+copié tel quel, à ne pas modifier) et l'**interface commune** (Paramètres
+communs, charte Encre) servie par le hub.
 
 ## Qui est connecté ?
 
-- L'identité se lit **uniquement** avec `panel/passerelle_auth.py` (kit de la
-  passerelle, copié tel quel, à ne pas réécrire) : `utilisateur()`.
-- Les en-têtes `X-Authentik-*` ne valent **que** si `X-Passerelle-Cle` est égal
-  à `PASSERELLE_CLE` (fichier `/etc/cinetheque/.env`). Sinon la personne est
-  inconnue : `401 Connexion requise`. Ce contrôle ne doit jamais être affaibli.
-- Une personne = son **e-mail** (`X-Authentik-Email`), en minuscules.
+- Pas de page de connexion, pas de mot de passe : c'est Authentik.
+- L'identité se lit **uniquement** par le kit (`passerelle_auth`). Un en-tête
+  `X-Authentik-*` n'est cru que si `X-Passerelle-Cle` est une clé acceptée :
+  celle de `site.json` (donnée par l'agent de la Passerelle), sinon
+  `PASSERELLE_CLE` du `.env`. Sinon : `401`. Ce contrôle ne doit jamais être
+  affaibli.
+- Une personne = son **e-mail**, en minuscules.
 
 ## Les comptes
 
-- Le site garde **sa** table `comptes` (rôles, état, bibliothèque cloisonnée par
-  `compte_id`). À chaque visite, le compte est retrouvé par e-mail
-  (`auth.compte_par_email`) ; s'il n'existe pas, il est créé.
-- Site « perso » (`cap_account_management=off`, par défaut) : le nouveau compte
-  est créé **actif**, en `membre`, avec une bibliothèque vide. Sinon il passe
-  par l'écran « Demander l'accès » et attend la validation d'un super-admin.
-- **Rôles** : ceux du site, `super_admin` et `membre` (pas tirés des groupes
-  Authentik). Le dernier super-admin reste indestructible. Seule exception : si
-  aucun super-admin n'existe, le premier admin de la passerelle (groupe
-  « authentik Admins ») ou l'e-mail `superadmin_email` du `config.json` le devient.
-- **Qui peut entrer** se règle dans le hub (« Réservé à certains groupes »),
-  pas dans le site.
-- « Voir en tant que » (impersonation) est gardé : il n'est suivi que si la
-  personne réellement connectée par la passerelle est le super-admin qui l'a lancé.
-- Aucun compte ni aucune donnée n'est supprimé par la migration. La colonne
-  `mdp_hash` n'est plus lue mais reste telle quelle.
+- `Kit(..., identite="plusieurs")` : chaque personne qui entre a **sa**
+  bibliothèque. Le compte du site est retrouvé par e-mail
+  (`auth.compte_par_email`) et créé à la première visite.
+- Rôles du site gardés (`super_admin`, `membre`) ; le dernier super-admin reste
+  indestructible. **Qui peut entrer** se règle dans le hub.
+- La section **Personnes** des Paramètres (super-admins) liste les comptes et
+  garde « Voir en tant que ».
+- Aucune donnée n'est supprimée : les colonnes et tables qui ne servent plus
+  (`mdp_hash`, anciennes clés MCP…) restent là.
+
+## Ce que fait le kit (et que Ciné ne fait plus)
+
+| Avant (v30) | Depuis la v31 |
+|---|---|
+| Bouton « Mettre à jour le site », scripts `update-panel.sh`, `restart-check.sh` | Mise à jour par l'agent de la Passerelle (`passerelle.json`) |
+| Sauvegarde / restauration dans Paramètres | Sauvegarde du panel (`passerelle.json` → `sauvegarde`), export / import communs |
+| Comptes et accès (`cap_*`) | Hub (qui entre) + section Personnes |
+| Apparence (accent, thème, icône) | Paramètres communs → Apparence |
+| Service worker, manifeste, icônes | Kit (`/sw.js`, `/manifest.webmanifest`, `/icone-*.png`) |
+| Notifications envoyées à BotPanel | `kit.notifier` → hub → BotPanel (voir `notifications.md`) |
+| MCP `/mcp` à clé + `/api/mcp` | `/api/mcp` du kit, OAuth seulement (voir `mcp.md`) |
+
+Les sections propres à Ciné dans les Paramètres : **TMDB**, **Plateformes**,
+**Page d'accueil**, **Affichage**, **Entretien**, **Personnes** (déclarées dans
+`panel/passerelle.py`, dessinées par `static/js/parametres.js`).
 
 ## Sauvegarde automatique
 
-À chaque changement de version, avant toute migration, le site copie la base
-dans `data/sauvegardes/library-AAAAMMJJ-HHMMSS-avant-v<version>.db`
-(en production : `/opt/cinetheque/data/sauvegardes/`). Les 10 dernières sont
-gardées.
+À chaque changement de version, avant toute migration, Ciné copie la base dans
+`data/sauvegardes/library-AAAAMMJJ-HHMMSS-avant-v<version>.db` (10 gardées).
 
 ## Chemins sans connexion
 
-Ces chemins arrivent sans Authentik. Chacun est protégé autrement ou ne montre
-rien de privé :
+Le kit les déclare au hub ; chacun est protégé autrement ou ne montre rien de
+privé : `/sante`, `/statut`, `/manifest.webmanifest`, `/sw.js`, `/commun/*`,
+`/icone-*.png`, `/apple-touch-icon.png`, et les chemins MCP (`/api/mcp`,
+`/api/mcp/oauth/inscription`, `/api/mcp/oauth/jeton`,
+`/.well-known/oauth-*`). `/api/mcp/oauth/autoriser` reste derrière Authentik.
 
-| Chemin | Protection |
-|---|---|
-| `/sante` | rien (répond « ok », aucune donnée) |
-| `/manifest.webmanifest`, `/icones/*.png`, `/apple-touch-icon*.png`, `/favicon*` | rien (icônes de l'appli, ouvertes par le hub d'office) |
-| `/api/mcp` | jeton OAuth du kit, ou jeton de machine `SERVICE_JETONS` |
-| `/api/mcp/oauth/inscription`, `/api/mcp/oauth/jeton`, `/.well-known/oauth-*` | guichet OAuth du kit (PKCE, codes à usage unique) |
-| `/mcp`, `/mcp/<clé>` (ancienne adresse) | clé API dédiée, hachée en base ; à retirer une fois Claude reconnecté |
+## Installation et passage au panel
 
-`/api/mcp/oauth/autoriser` et `/api/mcp/oauth/deconnecter` restent derrière
-Authentik.
+- Nouvelle installation : `install.sh` (ou `proxmox/cinetheque-lxc.sh`) clone
+  le dépôt dans `/opt/cinetheque`, qui tourne directement depuis son dépôt
+  (code au compte `cinetheque`, plus de sudoers).
+- Installation v30 existante : `scripts/passer-au-panel.sh` (une fois, en
+  root). Il garde `data/` et `/etc/cinetheque/.env` tels quels, et remet
+  l'ancienne version tout seul si quelque chose rate.
 
 ## Fichier `.env`
 
-Voir `.env.example`. Seuls `PASSERELLE_CLE`, `PASSERELLE_URL_SITE`,
-`SERVICE_JETONS` et `PASSERELLE_MCP_*` y vivent. Le reste se règle dans
-**Paramètres** : un réglage enregistré là passe avant le `.env`.
+Voir `.env.example` : `PASSERELLE_CLE`, `PASSERELLE_URL_SITE`,
+`PASSERELLE_MCP_*`, éventuellement `PASSERELLE_HUB_URL`. Le reste se règle dans
+les Paramètres. Le jour où `PASSERELLE_CLE` quitte le `.env` (clé donnée par
+`site.json`), recopier sa valeur dans `PASSERELLE_MCP_SECRET`, sinon les
+connexions de Claude sont à refaire.
 
 ## Développement local
 
-Sans passerelle : laisse `PASSERELLE_CLE` vide et mets
-`PASSERELLE_DEV_EMAIL=toi@exemple.fr` (et `PASSERELLE_DEV_ADMIN=1`) dans un
-`.env` à la racine du dépôt.
+Laisse `PASSERELLE_CLE` vide et mets `PASSERELLE_DEV_EMAIL=toi@exemple.fr`
+(et `PASSERELLE_DEV_ADMIN=1`) dans un `.env` à la racine du dépôt. Sans hub,
+l'interface commune (`/commun/v1/…`) répond 503 : il faut l'agent, ou une copie
+locale dans le dossier de l'agent.
 
 ## Vérifier le branchement
 
