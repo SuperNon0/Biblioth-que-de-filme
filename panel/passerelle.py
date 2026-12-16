@@ -94,7 +94,7 @@ def _menus(k: Kit) -> None:
     k.menu("Accueil", "/#accueil", icone="home", onglet=True)
     k.menu("Bibliothèque", "/#bibliotheque", icone="lib", onglet=True)
     k.menu("Découvrir", "/#decouvrir", icone="compass", onglet=True)
-    k.menu("Futur", "/#futur", icone="bell")
+    k.menu("Futur", "/#futur", icone="bell", onglet=True)   # 4e onglet, quand le hub en permet 4
     k.menu("Listes", "/#listes", icone="list")
     k.menu("Profil", "/#profil", icone="chart")
     k.menu("Aide", "/#aide", icone="help")

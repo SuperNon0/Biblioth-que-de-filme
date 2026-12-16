@@ -143,7 +143,7 @@ def test_barre_commune_menus_et_page_sans_barre(app, client):
     menus = client.get("/api/commun/contrat").get_json()["menus"]
     assert [m["adresse"] for m in menus] == ["/#accueil", "/#bibliotheque", "/#decouvrir", "/#futur",
                                              "/#listes", "/#profil", "/#aide"]
-    assert [m["nom"] for m in menus if m.get("onglet")] == ["Accueil", "Bibliothèque", "Découvrir"]
+    assert [m["nom"] for m in menus if m.get("onglet")] == ["Accueil", "Bibliothèque", "Découvrir", "Futur"]
     page = client.get("/").get_data(as_text=True)
     for ancien in ('class="side"', 'class="top"', 'class="tabbar"', "side-n-biblio", "side-listes", "data-plus "):
         assert ancien not in page, ancien
