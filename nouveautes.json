@@ -1,5 +1,16 @@
 [
   {
+    "version": "31.1.0",
+    "date": "2026-12-16",
+    "titre": "La barre vient de la Passerelle",
+    "points": [
+      "Le menu de gauche, la barre du haut, les onglets du téléphone et « Plus » sont ceux de tous les sites de Noë, dessinés par la Passerelle.",
+      "« Mes listes » reste dans la barre, avec son « + » pour créer une liste.",
+      "En bas de la barre : Paramètres, Aide (l'aide de Ciné) et Se déconnecter.",
+      "La recherche de titres s'ouvre par « Chercher un titre », en haut de l'Accueil et de la Bibliothèque ; Ctrl K est réservé à la Passerelle."
+    ]
+  },
+  {
     "version": "31.0.0",
     "date": "2026-12-10",
     "titre": "Ciné rejoint le panel de la Passerelle",
