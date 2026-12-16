@@ -136,3 +136,17 @@ def test_ecriture_sans_entete_refusee(client):
     assert r.status_code == 403
     r = client.post("/api/settings", json={"mes_plateformes": []}, headers=ECRIRE)
     assert r.status_code == 200
+
+
+def test_barre_commune_menus_et_page_sans_barre(app, client):
+    """La barre vient du hub : Ciné déclare 7 pages (ancres) et ne dessine plus la sienne."""
+    menus = client.get("/api/commun/contrat").get_json()["menus"]
+    assert [m["adresse"] for m in menus] == ["/#accueil", "/#bibliotheque", "/#decouvrir", "/#futur",
+                                             "/#listes", "/#profil", "/#aide"]
+    assert [m["nom"] for m in menus if m.get("onglet")] == ["Accueil", "Bibliothèque", "Découvrir"]
+    page = client.get("/").get_data(as_text=True)
+    for ancien in ('class="side"', 'class="top"', 'class="tabbar"', "side-n-biblio", "side-listes", "data-plus "):
+        assert ancien not in page, ancien
+    assert '<div class="app">' in page and '<div class="main">' in page
+    assert 'data-page="' not in page.split("<body", 1)[1].split(">", 1)[0]
+    assert page.count("data-palette") == 2

@@ -1,6 +1,10 @@
 /* =========================================================================
-   Ciné — navigation : pages, menu de gauche (N2), barre d'onglets (N1),
-   feuille « Plus » (N4) et recherche partout « Ctrl K » (N3).
+   Ciné — navigation : pages, « Mes listes » dans la barre commune et
+   palette « Chercher un titre » (N3).
+   La barre (menu de gauche, barre du haut, onglets, « Plus », bas de barre)
+   est dessinée par le hub (Commun.barre, d'après les kit.menu de
+   passerelle.py) : Ciné n'en dessine aucune. Il y donne seulement « Mes
+   listes » (Commun.groupe) et le nombre de titres (Commun.pastille).
    Une page = une ancre (#accueil, #bibliotheque…) ; les sous-pages (une
    liste) s'empilent dans l'historique : le bouton retour du téléphone y
    revient. Paramètres est une vraie adresse, /parametres (page commune de
@@ -11,7 +15,6 @@
 const PAGES = ["accueil", "bibliotheque", "decouvrir", "futur", "listes", "profil", "parametres", "aide"];
 const NOMS_PAGES = { accueil: "Accueil", bibliotheque: "Bibliothèque", decouvrir: "Découvrir", futur: "Futur",
   listes: "Listes", profil: "Profil", parametres: "Paramètres", aide: "Aide" };
-const PAGES_PLUS = new Set(["listes", "profil", "parametres", "aide"]);
 /* Sur /parametres : la page commune ; les autres écrans sont sur « / ». */
 const SUR_PARAMETRES = CT.pageInitiale === "parametres";
 /* Chaque page s'inscrit ici : Pages.x = { afficher(sous, {change}) }. */
@@ -76,25 +79,29 @@ const Nav = {
   },
 };
 
+/* Allume, dans la barre commune, le menu de la page ouverte ; sur une liste
+   ouverte (#listes/12), c'est elle qui s'allume dans « Mes listes ». */
 function majNavActive() {
   const p = Nav.page;
-  $$(".side-it[data-page]").forEach((a) => a.classList.toggle("on", a.dataset.page === p && !(p === "listes" && Nav.sous)));
-  $$(".side-it[data-liste]").forEach((a) => a.classList.toggle("on", p === "listes" && Nav.sous === a.dataset.liste));
-  $$(".tab[data-page]").forEach((a) => {
-    const on = a.dataset.page === p;
+  const surListe = p === "listes" && Nav.sous;
+  $$(".side-it[data-page], .tab[data-page]").forEach((a) => {
+    const on = a.dataset.page === p && !(surListe && a.classList.contains("side-it"));
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  $(".tab[data-plus]")?.classList.toggle("on", PAGES_PLUS.has(p));
+  $$(".side-listes a.side-it").forEach((a) => {
+    a.classList.toggle("on", !!surListe && a.getAttribute("href") === `/#listes/${Nav.sous}`);
+  });
 }
 
-/* Liens #page et #page/sous : sans rechargement. */
+/* Liens #page, /#page et #page/sous : sans rechargement (sur « / »). */
 document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  const a = e.target.closest('a[href^="#"]');
-  // Sur /parametres, les ancres de la page commune (#tmdb…) sont les siennes.
-  if (!a || (SUR_PARAMETRES && a.closest("[data-commun-parametres]"))) return;
-  const { page, sous } = lireHash(a.getAttribute("href"));
+  const a = e.target.closest('a[href^="#"], a[href^="/#"]');
+  // Sur /parametres, les ancres de la page commune (#tmdb…) sont les siennes,
+  // et un lien /#page de la barre commune ramène simplement sur « / ».
+  if (!a || (SUR_PARAMETRES && (a.closest("[data-commun-parametres]") || a.getAttribute("href").startsWith("/")))) return;
+  const { page, sous } = lireHash(a.getAttribute("href").replace(/^\//, ""));
   if (!page) return;
   e.preventDefault();
   Nav.lien(page, sous);
@@ -107,69 +114,25 @@ addEventListener("hashchange", () => {
   Nav.lien(page, sous);
 });
 
-/* Ombre sous la barre du haut dès qu'on défile. */
-addEventListener("scroll", () => {
-  $("#top")?.classList.toggle("ombre", scrollY > 4);
-}, { passive: true });
-
-/* ----------------------------------------------------- menu de gauche (N2) */
-const majSideListes = plusTard(async () => {
-  const box = $("#side-listes");
-  if (!box || !ecranOrdi()) return;
+/* ------------------------------------- « Mes listes » dans la barre commune */
+/* Le hub dessine le groupe (menu de gauche, et « Plus » sur téléphone) ; le
+   « + » du titre porte data-nouvelle-liste, dont le clic est plus bas. */
+const majMesListes = plusTard(async () => {
+  if (!window.Commun || !Commun.groupe) return;
   try {
     const { listes } = await api("/api/lists");
-    box.innerHTML = listes.length ? listes.map((l) => `<a class="side-it" href="#listes/${l.id}" data-liste="${l.id}">
-        <span class="dot${l.systeme_flag ? " sys" : l.ordonnee ? " ordo" : ""}" aria-hidden="true"></span>
-        <span class="nom">${esc(l.nom)}</span><span class="n">${l.nb ? nb(l.nb) : ""}</span></a>`).join("")
-      : `<p class="vide-l">Aucune liste pour l'instant.</p>`;
+    Commun.groupe("Mes listes",
+      listes.map((l) => ({ nom: l.nom, adresse: `/#listes/${l.id}`, icone: "list", pastille: l.nb || 0 })),
+      { bouton: { attribut: "data-nouvelle-liste", titre: "Nouvelle liste" }, vide: "Aucune liste" });
     majNavActive();
-  } catch (_) { /* le menu garde l'ancienne version */ }
+  } catch (_) { /* la barre garde l'ancienne version */ }
 }, 400);
-document.addEventListener("ct:listes", majSideListes);
-document.addEventListener("ct:titre", majSideListes);
-matchMedia("(min-width: 1000px)").addEventListener?.("change", (m) => { if (m.matches) majSideListes(); });
+document.addEventListener("ct:listes", majMesListes);
+document.addEventListener("ct:titre", majMesListes);
 
-/* Version du site (menu de gauche, Paramètres → Version). */
-let _version = null;
-function chargerVersion(forcer = false) {
-  if (!_version || forcer) {
-    _version = api("/api/version").catch((e) => { _version = null; throw e; });
-  }
-  return _version;
-}
-async function afficherVersion() {
-  try {
-    const v = await chargerVersion();
-    const el = $("#side-ver");
-    if (el && v.version) el.textContent = "v" + v.version;
-  } catch (_) { /* hors ligne : pas de numéro */ }
-}
-
-/* ----------------------------------------------------- feuille « Plus » (N4) */
-/* Se déconnecter : de tous les sites, par la Passerelle. */
-function deconnecter() {
-  location.href = CT.logout || "/logout";
-}
-
-function ouvrirPlus() {
-  feuille({
-    titre: "Plus",
-    html: `<div class="q-tuiles plus-t">
-        <a class="qt" href="#listes">${ic("list", "s22")}Listes</a>
-        <a class="qt" href="#profil">${ic("chart", "s22")}Profil</a>
-        <a class="qt" href="#parametres">${ic("gear", "s22")}Paramètres</a>
-        <a class="qt" href="#aide">${ic("help", "s22")}Aide</a>
-      </div>
-      <div class="liste-r">
-        ${SUPER_ADMIN ? `<a class="li" href="#parametres/personnes"><span class="li-ic">${ic("users")}</span><span class="tx">Personnes<small>Qui utilise Ciné, « voir en tant que »</small></span>${ic("chev", "s18 muted")}</a>` : ""}
-        <button type="button" class="li" data-deco><span class="li-ic">${ic("logout")}</span><span class="tx">Se déconnecter${CT.moi ? `<small>${esc(CT.moi)}</small>` : ""}</span></button>
-      </div>`,
-  }).el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-deco]")) deconnecter();
-  });
-}
-
-/* ------------------------------------------------ recherche partout (N3) */
+/* ------------------------------------- palette « Chercher un titre » (N3) */
+/* Ouverte par les boutons [data-palette] des pages (Accueil, Bibliothèque).
+   Pas de Ctrl K : il est réservé au hub (choix de Noë, 15/12/2026). */
 const sansAccents = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 const COMMANDES = [
@@ -336,18 +299,7 @@ function ouvrirPalette(texte = "") {
   setTimeout(() => champ.focus(), 30);
 }
 
-/* Ctrl K (ou ⌘ K) et « / » : recherche partout. */
-addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    if (palette) palette.fermer(); else ouvrirPalette();
-  } else if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !enSaisie(document.activeElement) && !Couches.pile.some((c) => !c.vue)) {
-    e.preventDefault();
-    ouvrirPalette();
-  }
-});
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-palette]")) { e.preventDefault(); ouvrirPalette(); }
-  else if (e.target.closest("[data-plus]")) { e.preventDefault(); ouvrirPlus(); }
   else if (e.target.closest("[data-nouvelle-liste]")) { e.preventDefault(); nouvelleListe(); }
 });

@@ -55,7 +55,7 @@ from werkzeug.exceptions import HTTPException
 
 import passerelle_auth as pa
 
-VERSION_KIT = "0.1.0"
+VERSION_KIT = "1.1.1"  # même numéro que le kit Node : 1.1.1 = site ouvert même sans agent
 VERSIONS_COMMUNES = ("v1",)
 TYPES = ("texte", "nombre", "interrupteur", "liste")
 
@@ -417,6 +417,40 @@ class Section:
     admin: bool = True      # réglages du site : admins (et hub) seulement, par défaut
 
 
+@dataclass
+class Menu:
+    """Une page du site dans la barre commune (dessinée par le hub, charte 24)."""
+    nom: str
+    adresse: str
+    icone: str = "dot"
+    groupe: str = ""        # vide = liste principale ; sinon un titre (ex. « Outils ») au-dessus d'un groupe
+    onglet: bool = False    # True = un des 3 onglets du bas sur téléphone (sinon les 3 premiers de la liste)
+    page: str = ""          # le data-page de <body> qui allume ce menu (défaut : tiré de l'adresse)
+    admin: bool = False     # montré aux admins seulement
+    pastille: Callable[[], int] | None = None   # un nombre à côté du menu (ex. captures), lu à chaque contrat
+
+
+def _page_de(adresse: str) -> str:
+    """« / » → accueil ; « /films/12 » → films ; « /#bibliotheque » → bibliotheque (site à une seule page)."""
+    chemin, _, ancre = adresse.split("?")[0].partition("#")
+    chemin = chemin.strip("/")
+    if not chemin and ancre.strip("/"):
+        return ancre.strip("/").split("/")[0]
+    return chemin.split("/")[0] if chemin else "accueil"
+
+
+def _menu_contrat(m: "Menu") -> dict:
+    d = {k: v for k, v in asdict(m).items() if k not in ("admin", "pastille") and v not in ("", False)}
+    if m.pastille:
+        try:
+            n = int(m.pastille() or 0)
+        except Exception:   # noqa: BLE001 (une pastille cassée ne casse pas la barre)
+            n = 0
+        if n:
+            d["pastille"] = n
+    return d
+
+
 def _nb_parametres(f: Callable) -> int:
     import inspect
     try:
@@ -452,6 +486,7 @@ class Kit:
         self.couleur_fond = couleur_fond
         self.publics = tuple(publics)
         self.sections: list[Section] = []
+        self.menus: list[Menu] = []
         # Modules que le site SAIT faire, avec leurs options par défaut. Le hub les allume ou les coupe
         # (site.json) ; une option du hub passe avant celle d'ici. Aucune valeur bloquée.
         self.modules: dict[str, dict] = {m: {} for m in MODULES_COMMUNS if m != "donnees"}
@@ -488,6 +523,26 @@ class Kit:
             raise ValueError(f"Section « {id} » déjà déclarée")
         self.sections.append(s)
         return s
+
+    def menu(self, nom: str, adresse: str, icone: str = "dot", **kw) -> Menu:
+        """Ajoute une page dans la barre commune, dans l'ordre des appels. Le hub dessine toute la barre
+        (menu de gauche, barre du haut, onglets du téléphone, « Plus », bas de barre) : le site ne la
+        dessine plus. Paramètres et Se déconnecter sont déjà en bas : ne pas les déclarer. Une page d'aide à
+        lui (« /aide ») se déclare : le bouton Aide du bas de barre l'ouvre au lieu de l'aide commune."""
+        nom = (nom or "").strip()
+        if not nom or len(nom) > 40:
+            raise ValueError("menu : un nom de 1 à 40 signes")
+        if not (adresse.startswith("/") and not adresse.startswith("//")) and not adresse.startswith("https://"):
+            raise ValueError(f"menu « {nom} » : une adresse qui commence par / (ou https:// pour un lien externe)")
+        if _page_de(adresse) in ("parametres", "reglages"):
+            raise ValueError(f"menu « {nom} » : Paramètres est déjà en bas de la barre")
+        if any(m.adresse == adresse for m in self.menus):
+            raise ValueError(f"menu « {nom} » : adresse déjà déclarée")
+        m = Menu(nom, adresse, icone or "dot", **kw)
+        if not m.page:
+            m.page = "" if adresse.startswith("https://") else _page_de(adresse)
+        self.menus.append(m)
+        return m
 
     def donnees(self, exporter: Callable[[], Any], importer: Callable[[Any, bool], str] | None = None,
                 **options) -> None:
@@ -1071,6 +1126,7 @@ class Kit:
             "types": [t.schema() for t in self.types.values()],
             "botpanel": {"notifications": len(self.notifications), "actions": len(self.actions)},
             "mcp": {"capacites": self.capacites_mcp()},
+            "menus": [_menu_contrat(m) for m in self.menus if admin or not m.admin],
         }
 
     # ------------------------------------------------------------ pages d'attente
@@ -1146,8 +1202,9 @@ class Kit:
         def statut():
             limite = time.time() - 3600
             problemes = []
-            if (kit.site_json() == {}):
-                problemes.append("site.json illisible : le site refuse tout le monde")
+            if kit.site_json() is not None and not pa.cles_acceptees():
+                # site.json illisible ou agent coupé : le site repasse sur PASSERELLE_CLE ; sans elle, personne n'entre.
+                problemes.append("Aucune clé d'entrée (agent coupé et pas de PASSERELLE_CLE) : personne n'entre")
             if kit.dossier_interface("v1") is None:
                 problemes.append("Interface commune introuvable (pas d'agent, hub injoignable)")
             return jsonify({"ok": not problemes, "version": kit.version(), "maintenance": kit.maintenance()["actif"],

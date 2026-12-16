@@ -6,42 +6,7 @@
 {% endblock %}
 {% block corps %}
 <div class="app">
-  {# ---------------------------------------------- menu de gauche (ordinateur, N2) #}
-  <aside class="side" aria-label="Menu principal">
-    <div class="ligne">
-      <a class="brand" href="#accueil" data-page="accueil" aria-label="Ciné, accueil">{% include "_logo.html" %}</a>
-      <span class="ver" id="side-ver" title="Version du site"></span>
-    </div>
-    <button class="side-search" type="button" data-palette>
-      <svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg>Rechercher…<span class="kbd">Ctrl K</span>
-    </button>
-    <nav aria-label="Pages">
-      <a class="side-it" href="#accueil" data-page="accueil"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span class="nom">Accueil</span></a>
-      <a class="side-it" href="#bibliotheque" data-page="bibliotheque"><svg class="i" aria-hidden="true"><use href="#i-lib"/></svg><span class="nom">Bibliothèque</span><span class="n" id="side-n-biblio"></span></a>
-      <a class="side-it" href="#decouvrir" data-page="decouvrir"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg><span class="nom">Découvrir</span></a>
-      <a class="side-it" href="#futur" data-page="futur"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span class="nom">Futur</span></a>
-      <a class="side-it" href="#listes" data-page="listes"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span class="nom">Listes</span></a>
-    </nav>
-    <div class="side-lbl">Mes listes <button type="button" data-nouvelle-liste title="Nouvelle liste" aria-label="Nouvelle liste"><svg class="i s16" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
-    <div id="side-listes" class="side-listes"></div>
-    <div class="side-foot">
-      <a class="side-it" href="#profil" data-page="profil"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg><span class="nom">Profil</span></a>
-      <a class="side-it" href="/parametres" data-page="parametres"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span class="nom">Paramètres</span></a>
-      <a class="side-it" href="#aide" data-page="aide"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span class="nom">Aide</span></a>
-      <div class="side-compte">
-        <span class="av" aria-hidden="true">{{ (moi or 'A')[0]|upper }}</span><span title="{{ moi }}">{{ moi or 'Administrateur' }}</span>
-        <a class="ib" href="{{ url_for('pages.logout') }}" title="Se déconnecter" aria-label="Se déconnecter"><svg class="i s18" aria-hidden="true"><use href="#i-logout"/></svg></a>
-      </div>
-    </div>
-  </aside>
-
   <div class="main">
-    {# ------------------------------------------------ barre du haut (téléphone) #}
-    <header class="top" id="top">
-      <a class="brand" href="#accueil" data-page="accueil" aria-label="Ciné, accueil">{% include "_logo.html" %}</a>
-      <span class="esp"></span>
-      <button class="ib" type="button" data-palette aria-label="Rechercher"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
-    </header>
     {% if impersonation %}
     <div class="bandeau imp">
       <svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>
@@ -68,6 +33,7 @@
             <button type="button" data-media="movie">Films</button>
             <button type="button" data-media="tv">Séries</button>
           </div>
+          <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
           <button class="ib" type="button" id="acc-actu" title="Renouveler les suggestions" aria-label="Renouveler les suggestions"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         </div>
         <div id="acc-reprendre"></div>
@@ -83,6 +49,7 @@
             <button type="button" data-vue="liste" title="Liste" aria-label="Liste"><svg class="i s18" aria-hidden="true"><use href="#i-rows"/></svg></button>
             <button type="button" data-vue="rangees" title="Rangées par statut" aria-label="Rangées par statut"><svg class="i s18" aria-hidden="true"><use href="#i-layers"/></svg></button>
           </div>
+          <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
           <button class="btn sm" type="button" id="bib-roulette"><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Que regarder ?</button>
           <button class="ib" type="button" id="bib-plus" aria-label="Plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
@@ -211,7 +178,7 @@
                 <li>Copie la clé « API Key (v3 auth) ».</li>
                 <li>Colle-la dans <a href="#parametres/tmdb">Paramètres → TMDB</a>.</li></ol></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-plus"/></svg>Comment ajouter un film ou une série ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Touche la loupe (ou <span class="kbd">Ctrl K</span> sur ordinateur), tape le nom, puis choisis le titre. Sur sa fiche : « À voir plus tard » ou « Vu ».</p>
+            <div class="rep"><p>Touche « Chercher un titre » (en haut de l'Accueil ou de la Bibliothèque), tape le nom, puis choisis le titre. Sur sa fiche : « À voir plus tard » ou « Vu ».</p>
               <p>Depuis n'importe quelle affiche, le menu rapide fait la même chose sans ouvrir la fiche.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-edit"/></svg>Un titre est absent de TMDB : comment l'ajouter ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Dans la Bibliothèque, le bouton <b>+</b> ouvre l'ajout manuel : titre, film ou série, année, durée et résumé.</p></div></details>
@@ -249,8 +216,7 @@
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-type"/></svg>Raccourcis sur ordinateur</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-zap"/></svg>Quels raccourcis clavier existent ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><ul><li><span class="kbd">Ctrl K</span> ou <span class="kbd">/</span> : rechercher partout.</li>
-              <li>Sur une affiche survolée : <span class="kbd">V</span> vu, <span class="kbd">A</span> à voir, <span class="kbd">L</span> liste, <span class="kbd">Entrée</span> fiche.</li>
+            <div class="rep"><ul><li>Sur une affiche survolée : <span class="kbd">V</span> vu, <span class="kbd">A</span> à voir, <span class="kbd">L</span> liste, <span class="kbd">Entrée</span> fiche.</li>
               <li>Clic droit ou <b>⋯</b> sur une affiche : le menu des actions.</li>
               <li><span class="kbd">Échap</span> : fermer la fiche ou le menu ouvert.</li></ul></div></details>
 
@@ -287,14 +253,6 @@
   </div>
 </div>
 
-{# ------------------------------------------------- barre d'onglets (N1) #}
-<nav class="tabbar" id="tabbar" aria-label="Navigation">
-  <a class="tab" href="#accueil" data-page="accueil"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-home"/></svg></span>Accueil</a>
-  <a class="tab" href="#bibliotheque" data-page="bibliotheque"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-lib"/></svg></span>Biblio</a>
-  <a class="tab" href="#decouvrir" data-page="decouvrir"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-compass"/></svg></span>Découvrir</a>
-  <a class="tab" href="#futur" data-page="futur"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-bell"/></svg></span>Futur</a>
-  <button class="tab" type="button" data-plus aria-haspopup="dialog"><span class="ti"><svg class="i s22" aria-hidden="true"><use href="#i-dots"/></svg></span>Plus</button>
-</nav>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script type="application/json" id="ct-config">{{ {

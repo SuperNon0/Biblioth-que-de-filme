@@ -33,6 +33,20 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   `Couches` (le bouton retour du téléphone referme feuilles et menus). Jamais
   de `confirm()`, `alert()` ni `prompt()`.
 
+## Barre de navigation (dessinée par le hub)
+
+- **La barre est dessinée par le hub** (menu de gauche, barre du haut, onglets
+  du téléphone, « Plus », bas de barre avec Paramètres, Aide, Se déconnecter).
+  Ciné **déclare ses pages avec `kit.menu`** (`_menus()` dans `passerelle.py`,
+  adresses en ancres `/#accueil`…) et **« Mes listes » avec `Commun.groupe`**
+  (`navigation.js`) ; le nombre de titres avec `Commun.pastille("bibliotheque", n)`
+  (`cartes.js`). Voir `passerelle/docs/barre-commune.md` du dépôt SuperNon0/site.
+- **Ne jamais redessiner de barre** (pas de `.side`, `.top`, `.tabbar`, `.side-foot`
+  dans les gabarits ni dans `style.css`), pas de Paramètres ni de Se déconnecter
+  dans `kit.menu`, pas de `data-page` sur `<body>` pour `/` (l'ancre dit la page).
+- Pas de Ctrl K (réservé au hub) : la palette « Chercher un titre » s'ouvre par
+  les boutons `[data-palette]` des pages (Accueil, Bibliothèque).
+
 ## Comptes
 
 - Identité : uniquement par le kit (voir la section passerelle en bas) ;
@@ -76,8 +90,8 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   `demarrage.js`), `icones/` (régénérées par `scripts/generer-icones.py`),
   `logo.svg`, `logo.png`.
 - `templates/` — `_base.html`, `_icons.html` (icônes `#i-…`, `ic()` en JS),
-  `_logo.html`, `index.html` (toutes les pages ; `/parametres` y monte les
-  Paramètres communs).
+  `_logo.html`, `index.html` (toutes les pages, sans barre : `.app > .main` ;
+  `/parametres` y monte les Paramètres communs).
 - `tests/` — essais pytest (outils MCP, export/import, notifications,
   cloisonnement, garde d'identité, anti-CSRF).
 

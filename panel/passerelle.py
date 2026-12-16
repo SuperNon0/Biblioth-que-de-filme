@@ -66,6 +66,7 @@ def creer(app, cfg) -> Kit:
     kit = Kit(app, id="cine", nom="Ciné", donnees=Path(cfg["data_dir"]) / "kit", identite="plusieurs",
               nouveautes="../nouveautes.json", icones="static/icones")
 
+    _menus(kit)
     _sections(kit)
 
     from services import donnees, mcp_tools, notifications
@@ -81,6 +82,22 @@ def creer(app, cfg) -> Kit:
 
     _brancher_ancien_import(app)
     return kit
+
+
+def _menus(k: Kit) -> None:
+    """Les pages de Ciné. Le hub dessine toute la barre avec (menu de gauche, onglets, « Plus », bas de
+    barre) : Ciné n'en dessine plus (voir passerelle/docs/barre-commune.md du dépôt site). Site à une seule
+    page : chaque page est une ancre, le menu s'allume avec elle. Le nombre de titres de la Bibliothèque
+    dépend de la personne : il est posé par la page (Commun.pastille dans cartes.js). « Mes listes » :
+    Commun.groupe dans navigation.js. Paramètres et Se déconnecter sont en bas de la barre commune ; le
+    bouton Aide du bas ouvre la page #aide de Ciné."""
+    k.menu("Accueil", "/#accueil", icone="home", onglet=True)
+    k.menu("Bibliothèque", "/#bibliotheque", icone="lib", onglet=True)
+    k.menu("Découvrir", "/#decouvrir", icone="compass", onglet=True)
+    k.menu("Futur", "/#futur", icone="bell")
+    k.menu("Listes", "/#listes", icone="list")
+    k.menu("Profil", "/#profil", icone="chart")
+    k.menu("Aide", "/#aide", icone="help")
 
 
 def _sections(k: Kit) -> None:
