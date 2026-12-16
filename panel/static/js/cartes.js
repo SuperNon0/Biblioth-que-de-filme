@@ -274,8 +274,7 @@ const MaBiblio = {
     const p = api("/api/library?tri=ajout").then(({ titres }) => {
       if (this._p !== p) return this.titres;          // une lecture plus récente a pris la main
       this.titres = (titres || []).map(retenir);
-      // Le nombre de titres à côté de « Bibliothèque », dans la barre commune du hub.
-      window.Commun?.pastille?.("bibliotheque", this.titres.length);
+      majPastilleBiblio();
       signaler("biblio");
       return this.titres;
     });
@@ -286,3 +285,11 @@ const MaBiblio = {
   perimer() { this._perimee = true; },
 };
 document.addEventListener("ct:titre", () => MaBiblio.perimer());
+
+/* Le nombre de titres à côté de « Bibliothèque », dans la barre commune du hub :
+   sur ordinateur seulement (Noë ne le veut pas sur l'onglet du téléphone). */
+function majPastilleBiblio() {
+  const n = MaBiblio.titres ? MaBiblio.titres.length : 0;
+  window.Commun?.pastille?.("bibliotheque", ecranOrdi() ? n : 0);
+}
+matchMedia("(min-width: 1000px)").addEventListener?.("change", majPastilleBiblio);
