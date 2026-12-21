@@ -18,9 +18,8 @@ if (SUR_PARAMETRES) {
 }
 
 chargerMesPlateformes();
-afficherVersion();
-majSideListes();
-// Ma bibliothèque (compteur du menu, recherche Ctrl K) : quand le navigateur souffle.
+majMesListes();
+// Ma bibliothèque (nombre de titres de la barre, palette « Chercher un titre ») : quand le navigateur souffle.
 (window.requestIdleCallback || ((f) => setTimeout(f, 1200)))(() => MaBiblio.charger().catch(() => {}));
 
 // « Voir en tant que » : revenir à son propre compte.
