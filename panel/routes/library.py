@@ -486,14 +486,14 @@ def update(titre_id):
     lot = undo.Lot()
     with db.ensemble():
         lot.colonnes("titres", titre_id, ["statut", "favori", "rangement", "rangement_le"])
-        if "rangement" in data:
-            db.run("UPDATE titres SET rangement = ?, rangement_le = ? WHERE id = ? AND compte_id = ?",
-                   (data["rangement"], int(time.time()), titre_id, cid))
         if "statut" in data:
             db.run("UPDATE titres SET statut = ?, rangement = NULL WHERE id = ? AND compte_id = ?",
                    (data["statut"], titre_id, cid))
             if data["statut"] == "vu":
                 _mark_seen(titre_id, row["type"], lot)
+        if "rangement" in data:
+            db.run("UPDATE titres SET rangement = ?, rangement_le = ? WHERE id = ? AND compte_id = ?",
+                   (data["rangement"], int(time.time()), titre_id, cid))
         if "favori" in data:
             db.run("UPDATE titres SET favori = ? WHERE id = ? AND compte_id = ?",
                    (1 if data["favori"] else 0, titre_id, cid))
