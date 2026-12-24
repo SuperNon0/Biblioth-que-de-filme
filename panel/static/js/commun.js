@@ -51,20 +51,108 @@ function signaler(type, detail = {}) {
   document.dispatchEvent(new CustomEvent("ct:" + type, { detail }));
 }
 
+/* ------------------------------------------------- mise à jour sans saut */
+/* majHtml(el, html) : comme el.innerHTML = html, mais en ne touchant qu'à ce
+   qui change. Les affiches déjà chargées ne clignotent pas, les animations ne
+   rejouent pas, le défilement et le focus restent en place.
+   - Les enfants qui portent une clé (data-k, data-cle, id, data-s / data-n)
+     sont retrouvés même s'ils ont changé de place.
+   - data-fige : attributs et contenu gérés par le script, jamais touchés.
+   - Un bouton occupé (Encre.occupe) garde sa roue jusqu'à la réponse. */
+function cleNoeud(n) {
+  if (n.nodeType !== 1) return "";
+  const d = n.dataset;
+  return d.cle || d.k || n.id || (d.s ? `${d.s}-${d.n || ""}` : "");
+}
+const OCCUPE_ATTRS = ["data-occupe", "aria-busy"];
+function fondreAttributs(vieux, neuf) {
+  const occupe = vieux.hasAttribute("data-occupe");
+  if (occupe) neuf.classList.add("occupe");
+  for (const a of [...vieux.attributes]) {
+    if (!neuf.hasAttribute(a.name) && !(occupe && OCCUPE_ATTRS.includes(a.name))) vieux.removeAttribute(a.name);
+  }
+  for (const a of neuf.attributes) {
+    if (vieux.getAttribute(a.name) !== a.value) vieux.setAttribute(a.name, a.value);
+  }
+  // Case, interrupteur ou choix d'un menu : l'état réel suit l'attribut.
+  if (vieux.nodeName === "INPUT" && (vieux.type === "checkbox" || vieux.type === "radio")) {
+    vieux.checked = neuf.hasAttribute("checked");
+  } else if (vieux.nodeName === "OPTION") vieux.selected = neuf.hasAttribute("selected");
+}
+function fondreNoeud(vieux, neuf) {
+  if (vieux.nodeType !== 1) {
+    if (vieux.data !== neuf.data) vieux.data = neuf.data;
+    return;
+  }
+  if (vieux.hasAttribute("data-fige") || vieux.isEqualNode(neuf)) return;
+  fondreAttributs(vieux, neuf);
+  fondreEnfants(vieux, neuf);
+}
+function fondreEnfants(vieux, neuf) {
+  const nouveaux = [...neuf.childNodes];
+  const gardes = new Set(nouveaux.map(cleNoeud).filter(Boolean));
+  const parCle = new Map();
+  for (const n of [...vieux.childNodes]) {
+    const k = cleNoeud(n);
+    if (!k) continue;
+    if (!gardes.has(k) || parCle.has(k)) n.remove(); else parCle.set(k, n);
+  }
+  let ici = vieux.firstChild;
+  for (const n of nouveaux) {
+    const k = cleNoeud(n);
+    let v = null;
+    if (k) {
+      v = parCle.get(k) || null;
+      parCle.delete(k);
+      if (v && v.nodeName !== n.nodeName) { if (v === ici) ici = ici.nextSibling; v.remove(); v = null; }
+    } else {
+      // Un simple blanc entre deux éléments ne doit pas décaler la suite.
+      while (n.nodeType === 1 && ici && ici.nodeType !== 1 && !ici.data.trim()) { const blanc = ici; ici = ici.nextSibling; blanc.remove(); }
+      if (ici && !cleNoeud(ici) && ici.nodeName === n.nodeName) v = ici;
+    }
+    if (!v) { vieux.insertBefore(n, ici); continue; }
+    if (v === ici) ici = ici.nextSibling; else vieux.insertBefore(v, ici);
+    fondreNoeud(v, n);
+  }
+  while (ici) { const apres = ici.nextSibling; ici.remove(); ici = apres; }
+}
+function majHtml(el, html) {
+  const m = document.createElement("template");
+  m.innerHTML = html;
+  if (el.firstChild) fondreEnfants(el, m.content); else el.append(m.content);
+}
+/* Le même principe pour un seul élément, redessiné sur place. */
+function majElement(el, html) {
+  const m = document.createElement("template");
+  m.innerHTML = html.trim();
+  const neuf = m.content.firstElementChild;
+  if (neuf) fondreNoeud(el, neuf);
+}
+
 /* ------------------------------------------------------------- appels API */
-// Recharge la page pour repasser par la connexion, au plus une fois par minute
-// (évite une boucle de rechargements si le serveur est simplement injoignable).
-function reloadForLogin() {
-  let last = 0;
-  try { last = Number(sessionStorage.getItem("ct-reload")) || 0; } catch (_) { /* privé */ }
-  if (Date.now() - last < 60000) return;
-  try { sessionStorage.setItem("ct-reload", String(Date.now())); } catch (_) { /* privé */ }
-  location.reload();
+/* Connexion de la passerelle expirée : la page se recharge pour repasser par
+   Authentik, au plus une fois par minute (sinon elle pourrait boucler) ; au-delà,
+   un message propose de se reconnecter. */
+let _messageConnexion = false;
+function connexionExpiree() {
+  let der = 0;
+  try { der = Number(sessionStorage.getItem("ct-reload")) || 0; } catch (_) { /* privé */ }
+  if (Date.now() - der >= 60000) {
+    try { sessionStorage.setItem("ct-reload", String(Date.now())); } catch (_) { /* privé */ }
+    location.reload();
+  } else if (!_messageConnexion) {
+    _messageConnexion = true;
+    Encre.toast("Ta connexion a expiré.", { erreur: true, duree: Infinity,
+      action: { texte: "Se reconnecter", faire: () => location.reload() } });
+  }
+  return new Error("Ta connexion a expiré.");
 }
 
 async function api(path, { method = "GET", body, signal } = {}) {
   // X-Cinetheque : preuve que l'appel vient de notre propre page (anti-CSRF).
-  const opts = { method, headers: { "X-Cinetheque": "1" }, signal };
+  // redirect: "manual" : l'API ne redirige jamais ; une redirection vient de la
+  // passerelle (page de connexion), donc la session a expiré.
+  const opts = { method, headers: { "X-Cinetheque": "1" }, signal, redirect: "manual" };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -74,13 +162,9 @@ async function api(path, { method = "GET", body, signal } = {}) {
     resp = await fetch(path, opts);
   } catch (err) {
     if (err && err.name === "AbortError") throw err;
-    // En ligne mais requête bloquée : en pratique, session de la passerelle expirée
-    // (redirection vers la page de connexion Authentik). On recharge pour se reconnecter.
-    if (navigator.onLine) reloadForLogin();
-    throw new Error(navigator.onLine ? "Le site ne répond pas." : "Pas de connexion internet.");
+    throw new Error(navigator.onLine ? "Le site ne répond pas. Réessaie dans un instant." : "Pas de connexion internet.");
   }
-  // Session de l'app expirée : retour au parcours de connexion.
-  if (resp.status === 401) { reloadForLogin(); throw new Error("Session expirée."); }
+  if (resp.type === "opaqueredirect" || resp.status === 401) throw connexionExpiree();
   let data = {};
   try { data = await resp.json(); } catch (_) { /* réponse vide */ }
   if (!resp.ok) throw new Error(data.erreur || data.error || `Erreur ${resp.status}`);
@@ -166,15 +250,18 @@ const BULLES = Encre.bulles;
 const ouvrirBulle = Encre.ouvrirBulle;
 const fermerBulle = Encre.fermerBulle;
 
-/* toast(texte, {annuler, apres}) : annuler peut être un jeton du serveur (ou
-   une liste de jetons, action groupée, annulés du plus récent au plus ancien),
-   ou une fonction. Le message et son « Annuler » sont ceux d'Encre. */
+/* toast(texte, {annuler, titre, apres}) : annuler peut être un jeton du serveur
+   ou une fonction. Avec « titre » (l'objet du registre), l'annulation rapporte
+   l'état retrouvé de ce titre et le redessine partout, sans autre lecture.
+   Le message et son « Annuler » sont ceux d'Encre. */
 function toast(message, opts = {}) {
-  const { annuler = null } = opts;
-  if (annuler && typeof annuler !== "function") {
-    const jetons = Array.isArray(annuler) ? [...annuler].reverse() : [annuler];
+  const { annuler: jeton = null, titre: t = null } = opts;
+  if (jeton && typeof jeton !== "function") {
+    const lid = opts.lid || (t && t.lid);      // lid : titre qui vient d'être retiré
     opts = { ...opts, annuler: async () => {
-      for (const jeton of jetons) await api("/api/undo", { method: "POST", body: { jeton } });
+      const r = await api(`/api/undo${lid ? "?etat=fiche" : ""}`, { method: "POST",
+        body: { jeton, ...(lid ? { titre_id: lid } : {}) } });
+      if (r.etat) await actualiserTitre(t, { etat: r.etat });
     } };
   }
   return Encre.toast(message, opts);
@@ -212,18 +299,27 @@ async function enregistrerPrefs(patch, { message = "Enregistré" } = {}) {
 }
 
 /* -------------------------------------------------- petit cache local */
-/* Affiche tout de suite le dernier contenu connu, puis rafraîchit. Tolérant
-   aux erreurs (navigation privée, quota) : n'empêche jamais l'affichage. */
+/* Affiche tout de suite le dernier contenu connu, puis rafraîchit. Rangé par
+   compte (un appareil peut servir à plusieurs personnes), jamais lu ni écrit
+   pendant « voir en tant que ». Tolérant aux erreurs (navigation privée,
+   quota) : n'empêche jamais l'affichage. */
+const cleCache = (key) => `ct:${CT.moi || ""}:${key}`;
 function cacheGet(key) {
-  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; }
+  if (CT.imp) return null;
+  try { const v = localStorage.getItem(cleCache(key)); return v ? JSON.parse(v) : null; }
   catch (_) { return null; }
 }
 function cacheSet(key, value) {
+  if (CT.imp) return;
   try {
     const s = JSON.stringify(value);
-    if (s.length < 600000) localStorage.setItem(key, s);  // garde-fou de quota
+    if (s.length < 600000) localStorage.setItem(cleCache(key), s);  // garde-fou de quota
   } catch (_) { /* quota plein / mode privé */ }
 }
+// Caches d'avant la version 31.2, communs à tous les comptes de l'appareil.
+try {
+  ["futur", "genres:film", "genres:serie", "sug2:all", "sug2:movie", "sug2:tv"].forEach((k) => localStorage.removeItem(k));
+} catch (_) { /* privé */ }
 
 /* ------------------------------------------------------- mes plateformes */
 /* Variantes d'une même plateforme (miroir de canon_platform côté serveur) :

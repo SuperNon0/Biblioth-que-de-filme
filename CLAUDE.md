@@ -65,7 +65,7 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 
 ## Architecture (`panel/`)
 
-- `app.py` — app Flask, chemin du kit, anti-CSRF, blueprints.
+- `app.py` — app Flask, chemin du kit, anti-CSRF, compression gzip, blueprints.
 - `passerelle.py` — création du `Kit` (id `cine`), sections de Paramètres
   (TMDB, Plateformes, Page d'accueil, Affichage, Entretien, Personnes),
   outils MCP, notifications.
@@ -93,7 +93,8 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   `_logo.html`, `index.html` (toutes les pages, sans barre : `.app > .main` ;
   `/parametres` y monte les Paramètres communs).
 - `tests/` — essais pytest (outils MCP, export/import, notifications,
-  cloisonnement, garde d'identité, anti-CSRF).
+  cloisonnement, garde d'identité, anti-CSRF ; `test_fluidite.py` : écritures
+  groupées, état joint, « Annuler », sélection multiple, journal, compression).
 
 ## Conventions
 
@@ -108,6 +109,19 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   chaque action réversible propose « Annuler » (`toast(…, {annuler})`).
 - Service worker : celui du kit (`/sw.js`). Incrémenter `VERSION` (et
   `nouveautes.json`) à chaque changement.
+- **Redessiner sans saut** : `majHtml(el, html)` (`commun.js`) à la place de
+  `el.innerHTML = …` dès qu'un écran est redessiné : seul ce qui change est
+  touché (enfants repérés par `data-k`, `data-cle`, `id`, `data-s`/`data-n` ;
+  `data-fige` = géré par le script). Un seul élément : `majElement`.
+- **Une action = une demande** : les routes d'écriture acceptent `?etat=1`
+  (carte à jour) ou `?etat=fiche` (épisodes vus, temps, visionnages, journal du
+  titre) et joignent `etat` à leur réponse (`titles.etat_titre`), « Annuler »
+  compris (`titre_id`). Le front passe `etat` à `actualiserTitre()`, sans rien
+  relire. `ct:titre` porte `{titre, etat, classement, retire}`.
+- **Écritures groupées** : `with db.ensemble():` autour de plusieurs `db.run`
+  (un seul enregistrement sur le disque, tout ou rien). Jamais d'appel réseau
+  dedans. Sélection multiple : `POST /api/library/lot`.
+- Caches locaux du navigateur : `cacheGet` / `cacheSet` (rangés par compte).
 - Épisode « diffusé » : date ≤ aujourd'hui (fuseau `timezone`), ou sans date
   mais suivi d'un épisode diffusé — `sync.flag_diffuses()` / `sync.ep_diffuse_sql()`.
   Les marquages groupés et la progression ne comptent que ceux-là.

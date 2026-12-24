@@ -33,7 +33,7 @@ function htmlCarteListe(l) {
   const pct = l.nb ? Math.round(l.vus / l.nb * 100) : 0;
   const etq = l.systeme ? `<span class="etq sys">${l.systeme === "favoris" ? "suit le cœur" : "suit le statut"}</span>`
     : l.ordonnee ? `<span class="etq">${ic("hash", "s16")}dans l'ordre</span>` : "";
-  return `<button type="button" class="lc" data-liste="${l.id}" aria-label="${esc(l.nom)}, ${pluriel(l.nb, "titre")}">
+  return `<button type="button" class="lc" data-cle="liste-${l.id}" data-liste="${l.id}" aria-label="${esc(l.nom)}, ${pluriel(l.nb, "titre")}">
     ${htmlMosaique(l.affiches)}
     <div class="b"><b>${esc(l.nom)}</b>
       <div class="m"><span>${pluriel(l.nb, "titre")}</span>${etq}</div>
@@ -50,8 +50,8 @@ async function chargerListes() {
     if (my !== Listes._req) return;
     const premier = !Listes.index;
     Listes.index = listes;
-    box.innerHTML = listes.map(htmlCarteListe).join("")
-      + `<button type="button" class="lc lc-nouvelle" data-nouvelle-liste>${ic("plus", "s24")}<span>Nouvelle liste</span></button>`;
+    majHtml(box, listes.map(htmlCarteListe).join("")
+      + `<button type="button" class="lc lc-nouvelle" data-nouvelle-liste>${ic("plus", "s24")}<span>Nouvelle liste</span></button>`);
     if (premier) animerEntree(box);
   } catch (e) {
     if (my === Listes._req && !Listes.index) box.innerHTML = erreurHtml(e);
@@ -129,7 +129,7 @@ function rendreDetail(D) {
   } else {
     corps = `<div class="grille">${items.map((t) => htmlCarte(t)).join("")}</div>`;
   }
-  $("#lst-detail").innerHTML = `<div class="liste-h">
+  majHtml($("#lst-detail"), `<div class="liste-h">
       <button type="button" class="btn sm gh" data-lst-retour aria-label="Retour aux listes">${ic("chevl", "s18")}<span class="lib">Listes</span></button>
       <h1 class="ttl">${esc(L.nom)}</h1>
       ${perso ? `<label class="ligne soft petit lst-ordre" title="Numéroter les titres, pour une saga"><input type="checkbox" class="sw" data-lst-ordre${L.ordonnee ? " checked" : ""}> Dans l'ordre</label>
@@ -138,7 +138,7 @@ function rendreDetail(D) {
     </div>
     ${regle ? `<p class="muted petit" style="margin:-4px 0 12px">${esc(regle)}</p>` : ""}
     ${items.length ? `<div class="liste-prog"><div class="pg epais${pct >= 100 ? " ok" : " acc"}"><i style="width:${pct}%"></i></div><span>${nb(vus)} / ${nb(items.length)} vus</span></div>` : ""}
-    ${corps}`;
+    ${corps}`);
   majToutesFleches($("#lst-detail"));
   majNavActive();
 }
@@ -347,10 +347,18 @@ _lstDetail?.addEventListener("click", async (e) => {
   }
 });
 
-/* Un titre marqué ailleurs : la liste ouverte se remet à jour (ordre, « Prochain »). */
+/* Un titre marqué ailleurs : la liste ouverte se redessine (progression,
+   « Prochain »). Elle n'est relue que si un titre peut y entrer ou en sortir. */
 const majDetailListe = plusTard(() => { if (Listes.detail && Listes.detail.liste) chargerDetail(Listes.detail, { calme: true }); }, 600);
 const majIndexListes = plusTard(() => { if (Nav.page === "listes" && !Listes.detail) chargerListes(); }, 600);
-document.addEventListener("ct:titre", () => { if (Listes.detail) majDetailListe(); else majIndexListes(); });
+document.addEventListener("ct:titre", (e) => {
+  const d = e.detail || {}, D = Listes.detail;
+  if (!D) { if (!d.titre || d.classement) majIndexListes(); return; }
+  if (!D.liste) return;
+  const dedans = !!d.titre && D.items.some((t) => memeTitre(t, d));
+  if (!d.titre || (d.classement && (D.liste.systeme || d.retire || !dedans))) majDetailListe();
+  else if (dedans) rendreDetail(D);
+});
 document.addEventListener("ct:listes", majIndexListes);
 
 /* ----------------------------------------------- listes prêtes et import */

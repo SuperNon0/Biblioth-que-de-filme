@@ -1,8 +1,7 @@
 {% extends "_base.html" %}
 {% block tete %}
   {#- Connexion anticipée au CDN d'images TMDB : moins d'attente au premier affichage. #}
-  <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
-  <link rel="dns-prefetch" href="https://image.tmdb.org">
+  <link rel="preconnect" href="https://image.tmdb.org">
 {% endblock %}
 {% block corps %}
 <div class="app">
@@ -181,7 +180,7 @@
             <div class="rep"><p>Touche « Chercher un titre » (en haut de l'Accueil ou de la Bibliothèque), tape le nom, puis choisis le titre. Sur sa fiche : « À voir plus tard » ou « Vu ».</p>
               <p>Depuis n'importe quelle affiche, le menu rapide fait la même chose sans ouvrir la fiche.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-edit"/></svg>Un titre est absent de TMDB : comment l'ajouter ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Dans la Bibliothèque, le bouton <b>+</b> ouvre l'ajout manuel : titre, film ou série, année, durée et résumé.</p></div></details>
+            <div class="rep"><p>Dans la Bibliothèque, le menu <b>⋯</b> propose « Ajouter un titre absent de TMDB » : titre, film ou série, année, durée et résumé.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-tv"/></svg>Suivre tes séries</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-check"/></svg>Comment marquer un épisode vu ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>

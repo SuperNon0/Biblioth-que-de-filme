@@ -143,7 +143,6 @@
 
 /* ----------------------------------------------- accueil : carte Reprendre */
 .res { position: relative; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--line2); background: var(--card); isolation: isolate; margin: 2px 0 4px; }
-.res .fond { display: none; }
 .res::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, color-mix(in srgb, var(--card) 50%, transparent), color-mix(in srgb, var(--card) 88%, transparent)); }
 .res .in { display: flex; gap: 14px; padding: 14px; align-items: flex-start; }
 .res .in > .aff { width: 84px; flex: none; aspect-ratio: 2 / 3; border-radius: var(--r-po); overflow: hidden; box-shadow: var(--sh-aff); background: var(--img-bg); cursor: pointer; }
@@ -488,7 +487,7 @@
 .rec-l .tx { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); font-size: 12px; color: var(--muted); line-height: 1.3; }
 .rec-l .tx b { color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.profil-g { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.profil-g { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
 @media (min-width: 1000px) { .profil-g { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .profil-g .large { grid-column: 1 / -1; } }
 .vb { display: flex; align-items: flex-end; gap: 2px; height: 140px; padding: 0 2px; border-bottom: 1px solid var(--line2); }
 .vb i { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; position: relative; cursor: default; }

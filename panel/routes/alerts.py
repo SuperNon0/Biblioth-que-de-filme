@@ -4,6 +4,8 @@ Poser une alerte sur un film à venir : le film est ajouté à la bibliothèque
 (statut « à voir ») puis marqué comme suivi. L'info ciné/streaming est
 affichée sur la page Futur et sur la fiche.
 """
+import time
+
 from flask import Blueprint, jsonify, request
 
 import auth
@@ -39,10 +41,9 @@ def create():
     if not db.q1("SELECT id FROM titres WHERE id = ? AND compte_id = ?",
                  (titre_id, auth.compte_courant_id())):
         return jsonify(error="Titre introuvable."), 404
-    import time
     db.run("INSERT OR REPLACE INTO alertes (titre_id, canal, cree) VALUES (?,?,?)",
            (titre_id, canal, int(time.time())))
-    return jsonify(ok=True, id=titre_id)
+    return _reponse(titre_id)
 
 
 @bp.delete("/alerts/<int:titre_id>")
@@ -52,4 +53,10 @@ def delete(titre_id):
                     "(SELECT id FROM titres WHERE compte_id = ?)",
                     (titre_id, auth.compte_courant_id())):
         return jsonify(error="Alerte introuvable."), 404
-    return jsonify(ok=True)
+    return _reponse(titre_id)
+
+
+def _reponse(titre_id):
+    from routes.titles import etat_titre
+    etat = etat_titre(titre_id)
+    return jsonify(ok=True, id=titre_id, **({"etat": etat} if etat else {}))

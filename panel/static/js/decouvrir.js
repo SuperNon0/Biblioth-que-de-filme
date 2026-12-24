@@ -17,7 +17,7 @@ const Dec = Object.assign({
   type: "film", genre: "", tri: "populaire", depuis: "", annee: "", duree_max: "", note: "",
   plateforme: "", pays: "", mes: false,
 }, (() => { try { return JSON.parse(localStorage.getItem("ct-dec") || "{}"); } catch (_) { return {}; } })(),
-{ page: 1, total: 1, req: 0, charge: false });
+{ page: 1, total: 1, req: 0, charge: false, montres: new Set() });   // montres : titres déjà affichés
 const _genresDec = {};
 const _platsDec = {};
 
@@ -49,25 +49,30 @@ function majBarreDec() {
 async function chargerGenresDec() {
   const box = $("#dec-genres");
   const type = Dec.type;
-  if (!_genresDec[type]) {
-    const cache = cacheGet(`genres:${type}`);
-    if (cache) _genresDec[type] = cache;
-    else box.innerHTML = `<span class="sk ln" style="width:240px;height:32px;border-radius:99px"></span>`;
-    try {
-      const { genres = [] } = await api(`/api/genres?type=${type}`);
-      _genresDec[type] = genres;
-      cacheSet(`genres:${type}`, genres);
-    } catch (e) {
-      if (!_genresDec[type]) { box.innerHTML = ""; return; }
-    }
+  if (_genresDec[type]) { rendreGenresDec(); return; }
+  // Les genres connus s'affichent tout de suite ; TMDB confirme derrière.
+  const cache = cacheGet(`genres:${type}`);
+  if (cache) { _genresDec[type] = cache; rendreGenresDec(); }
+  else box.innerHTML = `<span class="sk ln" style="width:240px;height:32px;border-radius:99px"></span>`;
+  try {
+    const { genres = [] } = await api(`/api/genres?type=${type}`);
+    _genresDec[type] = genres;
+    cacheSet(`genres:${type}`, genres);
+    if (type === Dec.type) rendreGenresDec();
+  } catch (_) {
+    if (!cache && type === Dec.type) box.innerHTML = "";
   }
-  if (type !== Dec.type) return;
-  const genres = _genresDec[type] || [];
+}
+function rendreGenresDec() {
+  const box = $("#dec-genres");
+  const genres = _genresDec[Dec.type] || [];
   if (Dec.genre && !genres.some((g) => String(g.id) === String(Dec.genre))) Dec.genre = "";
-  box.innerHTML = [`<button type="button" class="chip${Dec.genre ? "" : " on"}" data-genre="">Tous</button>`]
+  majHtml(box, [`<button type="button" class="chip${Dec.genre ? "" : " on"}" data-genre="">Tous</button>`]
     .concat(genres.map((g) => `<button type="button" class="chip${String(g.id) === String(Dec.genre) ? " on" : ""}" data-genre="${g.id}">${esc(g.name)}</button>`))
-    .join("");
-  box.querySelector(".chip.on")?.scrollIntoView({ block: "nearest", inline: "center" });
+    .join(""));
+  // Le genre choisi reste visible, sans faire bouger la page.
+  const on = box.querySelector(".chip.on");
+  if (on) box.scrollLeft += on.getBoundingClientRect().left - box.getBoundingClientRect().left - (box.clientWidth - on.offsetWidth) / 2;
 }
 
 function paramsDec(page) {
@@ -98,7 +103,13 @@ async function chargerDec({ plus = false } = {}) {
     Dec.page = d.page || page;
     Dec.total = d.total_pages || 1;
     Dec.charge = true;
-    const items = d.results || [];
+    // D'une page à l'autre, le classement de TMDB bouge : un même titre peut revenir.
+    if (!plus) Dec.montres.clear();
+    const recus = d.results || [];
+    const items = recus.filter((r) => {
+      const k = `${r.type}${r.tmdb_id}`;
+      return !Dec.montres.has(k) && Dec.montres.add(k);
+    });
     if (!plus) {
       if (d.sans_plateformes) {
         box.innerHTML = videHtml("tv", "Aucune plateforme indiquée",
@@ -114,7 +125,7 @@ async function chargerDec({ plus = false } = {}) {
     } else {
       box.insertAdjacentHTML("beforeend", htmlCartes(items));
     }
-    bPlus.hidden = !(items.length && Dec.page < Dec.total);
+    bPlus.hidden = !(recus.length && Dec.page < Dec.total);
   } catch (e) {
     if (my !== Dec.req) return;
     if (!plus) box.innerHTML = erreurHtml(e);

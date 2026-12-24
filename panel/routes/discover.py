@@ -17,7 +17,8 @@ import auth
 import genres as genres_fr
 from context import get_tmdb
 from routes import prefs as prefs_mod
-from routes.library import annotate_library, annotate_series_progress, mes_plateformes
+from routes.library import (annotate_cards, annotate_library, annotate_series_progress,
+                            carte_cols, mes_plateformes)
 from tmdb import TMDBError, canon_platform
 
 bp = Blueprint("discover", __name__, url_prefix="/api")
@@ -76,6 +77,10 @@ def suggestions():
     - Les pages/genres sont tirés au hasard pour renouveler les propositions.
     """
     media = request.args.get("media", "all")  # all | movie | tv
+    if request.args.get("bloc") == "reprendre":
+        # Séries en cours seulement (aucun appel TMDB) : l'accueil les affiche
+        # tout de suite, sans attendre les suggestions.
+        return jsonify(reprendre=_reprendre())
     mkeys = ["movie", "tv"] if media == "all" else \
         (["tv"] if media == "tv" else ["movie"])
     tmdb = get_tmdb()
@@ -262,6 +267,10 @@ def discover():
         year_gte=request.args.get("depuis", type=int) or None,
         runtime_lte=(request.args.get("duree_max", type=int) or None) if media == "movie" else None,
     )
+    if sort_by == sorts["recent"] and not filtres["year"]:
+        # « Plus récents » : déjà sortis. TMDB mettait en tête des titres
+        # annoncés pour dans plusieurs années (les sorties à venir sont dans Futur).
+        filtres["jusqu_a"] = date.today().isoformat()
     try:
         if request.args.get("mes") == "1":
             data = _discover_mes_plateformes(tmdb, filtres)
@@ -370,13 +379,17 @@ def roulette():
     except ValueError:
         count = 6
     if source == "library":
-        rows = db.q(
-            """SELECT id, tmdb_id, type, titre, affiche, annee, note_tmdb, statut
-               FROM titres WHERE statut = 'a_voir' AND compte_id = ?""",
-            (auth.compte_courant_id(),)
-        )
-        random.shuffle(rows)
-        return jsonify(results=rows[:count])
+        # Sans les titres pas encore sortis : on ne peut pas les regarder ce soir.
+        ids = [r["id"] for r in db.q(
+            "SELECT id FROM titres WHERE statut = 'a_voir' AND compte_id = ? "
+            "AND (date_sortie IS NULL OR date_sortie <= ?)",
+            (auth.compte_courant_id(), date.today().isoformat()))]
+        ids = random.sample(ids, min(count, len(ids)))
+        rang = {i: n for n, i in enumerate(ids)}
+        rows = db.q(f"SELECT {carte_cols()} FROM titres WHERE id IN "
+                    f"({','.join('?' * len(ids))})", ids)
+        rows.sort(key=lambda r: rang[r["id"]])
+        return jsonify(results=annotate_cards(rows))
     media = "tv" if request.args.get("type") == "serie" else "movie"
     try:
         data = get_tmdb().discover(media=media, page=random.randint(1, 30),

@@ -51,7 +51,8 @@ def _titre(titre_id):
 def _saisons(titre_id):
     """Épisodes groupés par saison, avec compteurs vus / diffusés / total."""
     eps = sync.flag_diffuses(db.q(
-        "SELECT * FROM episodes WHERE titre_id = ? ORDER BY saison, numero",
+        "SELECT id, saison, numero, nom, resume, duree, date_diff, vu, nb_vues, "
+        "derniere_vue FROM episodes WHERE titre_id = ? ORDER BY saison, numero",
         (titre_id,),
     ))
     saisons = {}
@@ -137,10 +138,7 @@ def detail(titre_id):
             pass
     payload = {"titre": t}
     if t["type"] == "film":
-        payload["visionnages"] = db.q(
-            "SELECT id, date FROM visionnages WHERE titre_id = ? ORDER BY date DESC",
-            (titre_id,),
-        )
+        payload["visionnages"] = _visionnages(titre_id)
     else:
         # Détecte une synchronisation incomplète (souvent « seule la saison 1 »
         # à cause d'un appel TMDB qui a échoué) : on compte les saisons présentes
@@ -164,11 +162,56 @@ def detail(titre_id):
         payload["temps"] = statistics.temps_serie(titre_id)
     payload["alerte"] = db.q1(
         "SELECT canal FROM alertes WHERE titre_id = ?", (titre_id,))
-    # Historique de ce titre (frise de la fiche) : les marquages les plus récents.
-    payload["journal"] = db.q(
-        "SELECT id, type, label, cree FROM journal WHERE titre_id = ? "
-        "ORDER BY cree DESC, id DESC LIMIT 200", (titre_id,))
+    payload["journal"] = _journal(titre_id)
     return jsonify(payload)
+
+
+def _visionnages(titre_id):
+    return db.q("SELECT id, date FROM visionnages WHERE titre_id = ? "
+                "ORDER BY date DESC, id DESC", (titre_id,))
+
+
+def _journal(titre_id):
+    """Historique d'un titre (frise de la fiche) : les marquages les plus récents."""
+    return db.q("SELECT id, type, label, cree FROM journal WHERE titre_id = ? "
+                "ORDER BY cree DESC, id DESC LIMIT 200", (titre_id,))
+
+
+def etat_titre(titre_id):
+    """Ce qu'une action a pu changer sur un titre, joint à sa réponse quand
+    l'interface le demande : l'affiche et la fiche se remettent à jour sans
+    redemander quoi que ce soit (avant : trois lectures après chaque épisode).
+
+    - ``?etat=1`` : ``{"titre": carte}`` (statut, progression, prochain épisode) ;
+    - ``?etat=fiche`` : en plus les épisodes vus, le temps passé, les
+      visionnages et l'historique du titre.
+    ``titre`` vaut None si le titre n'est plus dans la bibliothèque."""
+    from routes.library import carte
+    voulu = request.args.get("etat")
+    if not voulu:
+        return None
+    t = carte(titre_id)
+    etat = {"titre": t}
+    if t and voulu == "fiche":
+        if t["type"] == "serie":
+            from services import statistics
+            etat["episodes"] = [[e["saison"], e["numero"], e["nb_vues"], e["derniere_vue"]]
+                                for e in db.q("SELECT saison, numero, nb_vues, derniere_vue "
+                                              "FROM episodes WHERE titre_id = ? AND vu = 1", (titre_id,))]
+            etat["temps"] = statistics.temps_serie(titre_id)
+        else:
+            etat["visionnages"] = _visionnages(titre_id)
+        etat["journal"] = _journal(titre_id)
+    return etat
+
+
+def _fait(titre_id, lot, **plus):
+    """Réponse d'une action : jeton « Annuler », et état à jour si demandé."""
+    rep = dict(ok=True, annuler=undo.enregistrer(lot, auth.compte_courant_id()), **plus)
+    etat = etat_titre(titre_id)
+    if etat:
+        rep["etat"] = etat
+    return jsonify(rep)
 
 
 def _resync_episodes_bg(tmdb, titre_id, tmdb_id):
@@ -198,7 +241,8 @@ def _prochain_episode(titre_id):
     today = date.today().isoformat()
     return db.q1(
         """SELECT saison, numero, nom, date_diff FROM episodes
-           WHERE titre_id = ? AND date_diff >= ? ORDER BY date_diff LIMIT 1""",
+           WHERE titre_id = ? AND date_diff >= ?
+           ORDER BY date_diff, saison, numero LIMIT 1""",
         (titre_id, today),
     )
 
@@ -223,12 +267,13 @@ def add_watch(titre_id):
     except ValueError:
         return jsonify(error="Date invalide (AAAA-MM-JJ)."), 400
     lot = undo.Lot()
-    lot.colonnes("titres", titre_id, ["statut"])
-    lot.ajoute("visionnages", db.run("INSERT INTO visionnages (titre_id, date, cree) "
-                                     "VALUES (?,?,?)", (titre_id, jour, int(time.time()))))
-    db.run("UPDATE titres SET statut = 'vu' WHERE id = ?", (titre_id,))
-    lot.ajoute("journal", db.log_event(titre_id, "film"))
-    return jsonify(ok=True, annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+    with db.ensemble():
+        lot.colonnes("titres", titre_id, ["statut"])
+        lot.ajoute("visionnages", db.run("INSERT INTO visionnages (titre_id, date, cree) "
+                                         "VALUES (?,?,?)", (titre_id, jour, int(time.time()))))
+        db.run("UPDATE titres SET statut = 'vu' WHERE id = ?", (titre_id,))
+        lot.ajoute("journal", db.log_event(titre_id, "film"))
+    return _fait(titre_id, lot)
 
 
 @bp.delete("/watch/<int:watch_id>")
@@ -237,17 +282,18 @@ def del_watch(watch_id):
     row = db.q1("SELECT titre_id FROM visionnages WHERE id = ?", (watch_id,))
     if not row or not _owns(row["titre_id"]):
         return jsonify(error="Visionnage introuvable."), 404
+    titre_id = row["titre_id"]
     lot = undo.Lot()
-    lot.colonnes("titres", row["titre_id"], ["statut"])
-    lot.supprime("visionnages", db.q("SELECT * FROM visionnages WHERE id = ?", (watch_id,)))
-    db.run("DELETE FROM visionnages WHERE id = ?", (watch_id,))
-    # S'il n'y a plus aucun visionnage, le film n'est plus « vu » (correction
-    # d'un marquage par erreur) : on repasse le statut à « à voir ».
-    if row and not db.q1(
-            "SELECT 1 FROM visionnages WHERE titre_id = ? LIMIT 1", (row["titre_id"],)):
-        db.run("UPDATE titres SET statut = 'a_voir' WHERE id = ? AND type = 'film'",
-               (row["titre_id"],))
-    return jsonify(ok=True, annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+    with db.ensemble():
+        lot.colonnes("titres", titre_id, ["statut"])
+        lot.supprime("visionnages", db.q("SELECT * FROM visionnages WHERE id = ?", (watch_id,)))
+        db.run("DELETE FROM visionnages WHERE id = ?", (watch_id,))
+        # S'il n'y a plus aucun visionnage, le film n'est plus « vu » (correction
+        # d'un marquage par erreur) : on repasse le statut à « à voir ».
+        if not db.q1("SELECT 1 FROM visionnages WHERE titre_id = ? LIMIT 1", (titre_id,)):
+            db.run("UPDATE titres SET statut = 'a_voir' WHERE id = ? AND type = 'film'",
+                   (titre_id,))
+    return _fait(titre_id, lot)
 
 
 # --- épisodes de séries ----------------------------------------------------
@@ -318,15 +364,15 @@ def _action_episode(titre_id, ep, action):
     """Applique l'action à un épisode, journalise, et renvoie la progression de
     la série + un jeton « Annuler »."""
     lot = undo.Lot()
-    lot.episodes(titre_id, {ep["id"]})
-    lot.colonnes("titres", titre_id, ["statut"])
-    # Journal seulement si l'épisode a vraiment changé (un « seen » sur un
-    # épisode déjà vu ne crée plus de doublon dans l'historique).
-    if _apply_ep(ep, action) and action in ("seen", "revu"):
-        lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(ep)))
-    _refresh_serie_statut(titre_id)
-    return jsonify(ok=True, serie=_progression(titre_id),
-                   annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+    with db.ensemble():
+        lot.episodes(titre_id, {ep["id"]})
+        lot.colonnes("titres", titre_id, ["statut"])
+        # Journal seulement si l'épisode a vraiment changé (un « seen » sur un
+        # épisode déjà vu ne crée plus de doublon dans l'historique).
+        if _apply_ep(ep, action) and action in ("seen", "revu"):
+            lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(ep)))
+        _refresh_serie_statut(titre_id)
+    return _fait(titre_id, lot, serie=_progression(titre_id))
 
 
 @bp.post("/title/<int:titre_id>/episode/<int:saison>/<int:numero>/toggle")
@@ -366,14 +412,14 @@ def mark_upto(titre_id):
     if not eps:
         return jsonify(error="Rien à marquer : tout est déjà vu jusqu'ici."), 400
     lot = undo.Lot()
-    lot.episodes(titre_id, {e["id"] for e in eps})
-    lot.colonnes("titres", titre_id, ["statut"])
-    for e in eps:
-        if _apply_ep(e, "seen"):
-            lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(e)))
-    _refresh_serie_statut(titre_id)
-    return jsonify(ok=True, touches=len(eps), serie=_progression(titre_id),
-                   annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+    with db.ensemble():
+        lot.episodes(titre_id, {e["id"] for e in eps})
+        lot.colonnes("titres", titre_id, ["statut"])
+        for e in eps:
+            if _apply_ep(e, "seen"):
+                lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(e)))
+        _refresh_serie_statut(titre_id)
+    return _fait(titre_id, lot, touches=len(eps), serie=_progression(titre_id))
 
 
 def _progression(titre_id):
@@ -431,6 +477,15 @@ def _mark_groupe(titre_id, saison=None):
         if not eps:
             return jsonify(error="Aucun épisode déjà diffusé à marquer."), 400
     lot = undo.Lot()
+    with db.ensemble():
+        touches = marquer_groupe(titre_id, eps, action, lot, saison)
+    return _fait(titre_id, lot if touches else undo.Lot(), touches=touches,
+                 serie=_progression(titre_id))
+
+
+def marquer_groupe(titre_id, eps, action, lot, saison=None):
+    """Marque des épisodes (toute la série, ou une saison), note l'historique et
+    de quoi annuler dans ``lot``. Renvoie le nombre d'épisodes changés."""
     lot.episodes(titre_id, {e["id"] for e in eps})
     lot.colonnes("titres", titre_id, ["statut"])
     touches = sum(1 for e in eps if _apply_ep(e, action))
@@ -440,8 +495,7 @@ def _mark_groupe(titre_id, saison=None):
             lot.ajoute("journal", db.log_event(titre_id, "serie", "Série entière"))
         else:
             lot.ajoute("journal", db.log_event(titre_id, "saison", f"Saison {saison}"))
-    return jsonify(ok=True, touches=touches, serie=_progression(titre_id),
-                   annuler=undo.enregistrer(lot, auth.compte_courant_id()) if touches else None)
+    return touches
 
 
 @bp.post("/title/<int:titre_id>/season/<int:saison>/mark")

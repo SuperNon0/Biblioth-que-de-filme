@@ -2,9 +2,11 @@
    Ciné — Accueil : grande carte « Reprendre » (A2), rangées de
    suggestions dans l'ordre choisi (A1, A3), « Bientôt au cinéma » avec la
    cloche en un geste (A5) et squelettes pendant le chargement (A4).
-   Le dernier accueil connu s'affiche tout de suite (cache local), puis se
-   rafraîchit ; un épisode marqué ailleurs remet la série en tête sans
-   recharger les suggestions.
+   Le dernier accueil connu s'affiche tout de suite (cache local). « Reprendre »
+   est relu à chaque ouverture ; les suggestions, seulement au bout de 30 min
+   (ou avec le bouton ↻), et jamais sous le doigt : si la page a déjà défilé,
+   les nouvelles attendent le prochain passage. Un épisode marqué ailleurs
+   remet la série en tête sans rien recharger.
    ========================================================================= */
 "use strict";
 
@@ -13,14 +15,15 @@ const Accueil = {
   blocs: null,        // rangées reçues (titres du registre)
   reprendre: [],      // séries en cours, la plus récemment regardée d'abord
   _etat: new Map(),   // lid → empreinte de progression (repère un épisode vu)
-  _quand: 0,          // heure du dernier chargement réussi
+  _quand: 0,          // heure des suggestions affichées
+  _suite: null,       // suggestions plus fraîches, pour le prochain passage
   _req: 0,
   _perime: false,
 };
 const PERIME_ACCUEIL = 30 * 60 * 1000;   // suggestions renouvelées après 30 min
 const empreinte = (t) => [t.statut, t.vus_ep, t.next_saison, t.next_numero, t.nb_vues].join("|");
-// Pas de cache pendant « voir en tant que » : ce ne sont pas tes suggestions.
-const cleAccueil = (m) => CT.imp ? null : `sug2:${m}`;
+const cleAccueil = (m) => `sug:${m}`;
+const reprendreActif = () => !(PREFS.rangees || []).some((r) => r.id === "reprendre" && !r.on);
 
 function majSegMedia() {
   $$("#acc-media [data-media]").forEach((b) => {
@@ -44,25 +47,48 @@ function recevoirAccueil(blocs) {
   Accueil.reprendre.forEach((t) => Accueil._etat.set(t.lid, empreinte(t)));
 }
 
+/* Les séries en cours, lues à part : la réponse n'attend pas les suggestions. */
+async function chargerReprendre(n) {
+  if (!reprendreActif()) return;
+  let recu;
+  try { recu = (await api("/api/suggestions?bloc=reprendre")).reprendre || []; }
+  catch (_) { return; }                          // les suggestions l'apporteront
+  if (n !== Accueil._req) return;
+  Accueil.reprendre = recu.map(retenir).filter((t) => t.lid);
+  Accueil.reprendre.forEach((t) => Accueil._etat.set(t.lid, empreinte(t)));
+  if (Accueil.blocs) {
+    const bloc = Accueil.blocs.find((b) => b.cle === "reprendre");
+    if (bloc) bloc.items = Accueil.reprendre;
+    else if (Accueil.reprendre.length) Accueil.blocs.unshift({ cle: "reprendre", titre: "Reprendre", items: Accueil.reprendre });
+    rendreAccueil();
+  } else rendreHeroReprendre();
+}
+
+/* L'accueil est en cours de lecture : ne pas changer les rangées sous le doigt. */
+const accueilOccupe = () => Nav.page !== "accueil" || scrollY > 160 || Couches.ouvertes > 0;
+
 async function chargerAccueil({ forcer = false } = {}) {
   const n = ++Accueil._req;
   const media = Accueil.media;
   const cle = cleAccueil(media);
   if (!Accueil.blocs) {
-    const c = cle && cacheGet(cle);
-    if (c && Array.isArray(c.blocs)) { recevoirAccueil(c.blocs); rendreAccueil(); }
-    else squeletteAccueil();
+    const c = cacheGet(cle);
+    if (c && Array.isArray(c.blocs)) {
+      recevoirAccueil(c.blocs);
+      Accueil._quand = c.quand || 0;
+      rendreAccueil();
+    } else squeletteAccueil();
+    chargerReprendre(n);
+    if (Accueil.blocs && !forcer && !Accueil._perime && Date.now() - Accueil._quand < PERIME_ACCUEIL) return;
   }
+  const dejaLa = !!Accueil.blocs;
   try {
     const { blocs = [] } = await api(`/api/suggestions?media=${encodeURIComponent(media)}`);
     if (n !== Accueil._req) return;
-    if (cle) cacheSet(cle, { blocs });
-    const premier = !Accueil._quand;
-    recevoirAccueil(blocs);
-    Accueil._quand = Date.now();
-    Accueil._perime = false;
-    rendreAccueil();
-    if (premier || forcer) animerEntree($("#acc-rangees"));
+    cacheSet(cle, { blocs, quand: Date.now() });
+    if (dejaLa && !forcer && !Accueil._perime && accueilOccupe()) { Accueil._suite = blocs; Accueil._quand = Date.now(); return; }
+    poserAccueil(blocs);
+    if (!dejaLa || forcer) animerEntree($("#acc-rangees"));
   } catch (e) {
     if (n !== Accueil._req) return;
     if (!Accueil.blocs) {
@@ -71,6 +97,14 @@ async function chargerAccueil({ forcer = false } = {}) {
         `<button type="button" class="btn sm" data-acc-reessayer>${ic("refresh", "s18")}Réessayer</button>`);
     } else if (forcer) toastErr(e);
   }
+}
+
+function poserAccueil(blocs) {
+  Accueil._suite = null;
+  Accueil._perime = false;
+  Accueil._quand = Date.now();
+  recevoirAccueil(blocs);
+  rendreAccueil();
 }
 
 const lienTout = (href, txt = "Tout voir") => `<a class="lien-r" href="${href}">${txt}${ic("chev", "s16")}</a>`;
@@ -87,18 +121,18 @@ function rendreAccueil() {
   if (!Accueil.blocs) return;
   rendreHeroReprendre();
   const h = Accueil.blocs.map((b) => {
-    if (b.cle === "reprendre") return `<div data-bloc="reprendre">${htmlBlocReprendre()}</div>`;
+    if (b.cle === "reprendre") return `<div data-cle="bloc-reprendre" data-bloc="reprendre">${htmlBlocReprendre()}</div>`;
     return htmlRangee(b.titre, b.items, {
       cle: b.cle, cloche: b.cle === "bientot", lien: b.cle === "bientot" ? lienTout("#futur", "Agenda") : "",
     });
   }).join("");
   const box = $("#acc-rangees");
   const vide = !Accueil.blocs.some((b) => b.items.length);
-  box.innerHTML = vide
+  majHtml(box, vide
     ? videHtml("sparkle", "Rien à te proposer pour l'instant",
       "Ajoute quelques films ou séries que tu aimes : les suggestions s'en inspirent.",
       `<button type="button" class="btn sm pri" data-palette>${ic("search", "s18")}Chercher un titre</button>`)
-    : h;
+    : h);
   majToutesFleches(box);
 }
 
@@ -117,9 +151,7 @@ function htmlReprendre(t) {
       ? `Tu es à jour · <b>${codeEp(pd.saison, pd.numero)}</b> ${dans(joursJusqua(pd.date))} (${fmtDate(pd.date)})`
       : "Tu es à jour : aucun épisode diffusé à voir.";
   }
-  const fond = t.fond || t.affiche;
   return `<article class="res" data-k="${cleDe(t)}" aria-label="Reprendre ${esc(t.titre)}">
-    ${fond ? `<div class="fond" style="background-image:url('${cssUrl(fond)}')"></div>` : ""}
     <div class="in">
       <button type="button" class="aff" data-res="fiche" aria-label="Fiche de ${esc(t.titre)}">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</button>
       <div class="tx">
@@ -137,7 +169,7 @@ function htmlReprendre(t) {
 function rendreHeroReprendre() {
   const box = $("#acc-reprendre");
   const t = PREFS.reprendre !== "rangee" ? Accueil.reprendre[0] : null;
-  box.innerHTML = t ? htmlReprendre(t) : "";
+  majHtml(box, t ? htmlReprendre(t) : "");
 }
 
 /* Une série regardée remonte en tête ; terminée ou retirée, elle sort. */
@@ -155,7 +187,7 @@ function majReprendre(d) {
   if (t) Accueil._etat.set(d.lid, emp);
   rendreHeroReprendre();
   const bloc = $('#acc-rangees [data-bloc="reprendre"]');
-  if (bloc) { bloc.innerHTML = htmlBlocReprendre(); majToutesFleches(bloc); }
+  if (bloc) { majHtml(bloc, htmlBlocReprendre()); majToutesFleches(bloc); }
 }
 
 $("#acc-reprendre")?.addEventListener("click", async (e) => {
@@ -180,6 +212,7 @@ $("#acc-media")?.addEventListener("click", (e) => {
   try { localStorage.setItem("ct-acc-media", Accueil.media); } catch (_) { /* privé */ }
   majSegMedia();
   Accueil.blocs = null;
+  Accueil._suite = null;
   Accueil._quand = 0;
   chargerAccueil();
 });
@@ -202,6 +235,9 @@ document.addEventListener("ct:titre", (e) => {
   if (d.lot) Accueil._perime = true;          // marquage en lot : on recharge au retour
   else if (Accueil.blocs && d.type === "serie" && d.lid) majReprendre(d);
 });
+// Ma bibliothèque vient d'être lue : l'accueil gardé en mémoire reprend le bon
+// statut de chaque affiche (titre vu sur un autre appareil, par exemple).
+document.addEventListener("ct:biblio", () => { if (Accueil.blocs && Nav.page === "accueil") rendreAccueil(); });
 document.addEventListener("ct:prefs", (e) => {
   const d = e.detail || {};
   if ("rangees" in d) {          // les rangées viennent du serveur : à recharger
@@ -213,7 +249,8 @@ document.addEventListener("ct:prefs", (e) => {
 Pages.accueil = {
   afficher(_sous, { change }) {
     majSegMedia();
+    if (Accueil._suite && change) poserAccueil(Accueil._suite);
     if (!Accueil.blocs || Accueil._perime || Date.now() - Accueil._quand > PERIME_ACCUEIL) chargerAccueil();
-    else if (change) majToutesFleches($("#acc-rangees"));
+    else if (change) rendreAccueil();
   },
 };
