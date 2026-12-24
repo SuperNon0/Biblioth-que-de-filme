@@ -131,7 +131,18 @@ if (window.Commun) {
     el.innerHTML = `<div class="reg-sec"><label class="reg-l"><span class="tx"><b>Carte « Reprendre » en tête ${qTxt("Carte « Reprendre »", "En haut de l'accueil, une grande carte pour reprendre la série en cours. Éteinte : les séries en cours forment une rangée comme les autres.")}</b></span>
         <input type="checkbox" class="sw" data-reprendre${PREFS.reprendre !== "rangee" ? " checked" : ""}></label></div>
       <div class="reg-sec"><div class="lbl-mono">Rangées ${qTxt("Rangées de l'accueil", "Allume ou éteins chaque rangée, et range-les avec les flèches. C'est propre à ton compte.")}</div>
-        <div class="rg-ord" data-rangees>${squeletteLignes(4)}</div></div>`;
+        <div class="rg-ord" data-rangees>${squeletteLignes(4)}</div></div>
+      <div class="reg-sec"><div class="lbl-mono">Ne plus me proposer ${qTxt("Ne plus me proposer", "Sur l'accueil et dans Découvrir : cacher tout ce qui est déjà dans ta bibliothèque, seulement ce que tu as vu, ou rien. Swipe ne montre jamais un titre que tu as déjà.")}</div>
+        <div class="seg" data-masquer role="group">${MASQUER.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("")}</div>
+        <button type="button" class="btn sm" data-ecartes>${ic("eyeoff", "s18")}Titres « Pas intéressé »</button></div>`;
+    const seg = el.querySelector("[data-masquer]");
+    const marquer = () => $$("[data-v]", seg).forEach((b) => { const on = b.dataset.v === PREFS.masquer; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+    marquer();
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-v]");
+      if (b && b.dataset.v !== PREFS.masquer) enregistrerPrefs({ masquer: b.dataset.v }).then(marquer, marquer);
+    });
+    el.querySelector("[data-ecartes]").addEventListener("click", ouvrirEcartes);
     el.querySelector("[data-reprendre]").addEventListener("change", (e) =>
       enregistrerPrefs({ reprendre: e.target.checked ? "carte" : "rangee" }).catch(() => { e.target.checked = !e.target.checked; }));
     const box = el.querySelector("[data-rangees]");
@@ -202,7 +213,7 @@ if (window.Commun) {
   Commun.section("entretien", (el) => {
     el.innerHTML = `<div class="reg-sec"><div class="lbl-mono">Réparer les données ${qTxt("Réparer les données", "Cherche les films « vus » sans visionnage et les compteurs d'épisodes faux, puis les corrige. Rien n'est supprimé.")}</div>
         <button type="button" class="btn pri" data-reparer>${ic("wrench", "s18")}Réparer les données</button></div>
-      <div class="reg-sec"><div class="lbl-mono">Tout remettre à zéro ${qTxt("Tout remettre à zéro", "Efface ta bibliothèque : titres, épisodes vus, listes, alertes et journal. Les listes « À voir » et « Favoris » restent, vides. Une sauvegarde de la base est faite d'abord sur le serveur.")}</div>
+      <div class="reg-sec"><div class="lbl-mono">Tout remettre à zéro ${qTxt("Tout remettre à zéro", "Efface ta bibliothèque : titres, épisodes vus, listes, alertes et journal, les personnes suivies et les titres « Pas intéressé ». Les listes « À voir » et « Favoris » restent, vides. Une sauvegarde de la base est faite d'abord sur le serveur.")}</div>
         <button type="button" class="btn dn" data-zero>${ic("trash", "s18")}Tout remettre à zéro</button></div>`;
     el.querySelector("[data-reparer]").addEventListener("click", (e) => occupe(e.currentTarget, async () => {
       try {
@@ -222,7 +233,7 @@ if (window.Commun) {
       const b = e.currentTarget;
       const ok = await Encre.confirmer("Effacer toute ta bibliothèque ?", { ok: "Tout effacer", danger: true,
         titre: "Tout remettre à zéro",
-        detail: "Titres, épisodes vus, listes, alertes et journal de ton compte. Une sauvegarde de la base est faite d'abord sur le serveur ; sans elle, rien n'est effacé." });
+        detail: "Titres, épisodes vus, listes, alertes, journal, personnes suivies et titres « Pas intéressé » de ton compte. Une sauvegarde de la base est faite d'abord sur le serveur ; sans elle, rien n'est effacé." });
       if (!ok) return;
       await occupe(b, async () => {
         try {

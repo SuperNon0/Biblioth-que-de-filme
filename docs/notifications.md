@@ -41,5 +41,10 @@ Toutes les 6 heures, un fil de fond :
 3. seulement pour les comptes des **admins** d'Authentik : les bibliothèques
    des autres personnes ne déclenchent aucune notification.
 
+La notification `cine` sert aussi aux **personnes suivies** (bouton « Me
+prévenir à la sortie » sur la page d'un acteur ou d'un réalisateur) : même
+message, mêmes variables, rien à créer dans BotPanel. Un film déjà suivi par une
+alerte n'est annoncé qu'une fois (`sorties_envoyees`).
+
 Chaque notification ne part qu'une fois : `episodes.notifie` et `alertes.vue`
 ne sont posés que si l'envoi a réussi.

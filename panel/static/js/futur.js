@@ -2,15 +2,22 @@
    Ciné — Futur : l'agenda des sorties au cinéma, jour par jour
    (« Mercredi 4 novembre · dans 6 jours »), rangé par semaines en colonnes
    sur ordinateur (D2). La cloche pose ou retire l'alerte en un geste (D3).
+   « Suivis » : les acteurs et réalisateurs que je suis, et leurs films à venir.
    ========================================================================= */
 "use strict";
 
 BULLES.futur = {
   t: "Alertes de sortie",
-  d: "Touche la cloche d'un film : le jour de sa sortie, une notification part vers BotPanel (réglable dans Paramètres → BotPanel). Le film rejoint aussi « À voir plus tard ». Un second toucher retire l'alerte.",
+  d: "Touche la cloche d'un film : le jour de sa sortie, une notification part vers BotPanel (réglable dans Paramètres → BotPanel). Le film rejoint aussi « À voir plus tard ». Un second toucher retire l'alerte.\n« Suivis » montre les films à venir des acteurs et réalisateurs que tu suis : ouvre la page d'une personne (dans le casting d'une fiche) et touche « Suivre ».",
 };
 
-const Futur = { items: null, filtre: "tout", _quand: 0, _req: 0 };
+const Futur = { items: null, suivis: null, filtre: "tout", _quand: 0, _req: 0 };
+/* Un film de l'agenda. « avec » (personnes suivies) suit toujours le serveur. */
+function filmFutur(r) {
+  const t = retenir(r);
+  t.avec = r.avec || null;
+  return t;
+}
 
 /* Lundi de la semaine d'une date (ISO). */
 function lundiDe(iso) {
@@ -36,7 +43,7 @@ function etatAgenda(t) {
   return "";
 }
 function htmlItemAgenda(t) {
-  const etat = etatAgenda(t);
+  const etat = [t.avec ? t.avec.join(", ") : "", etatAgenda(t)].filter(Boolean).join(" · ");
   const sous = t.resume ? t.resume : [t.note_tmdb ? "★ " + noteTxt(t.note_tmdb) : "", "Film"].filter(Boolean).join(" · ");
   return `<div class="ag-it" data-k="${cleDe(t)}" tabindex="0" role="button" aria-label="${esc(t.titre)}, sortie le ${esc(fmtDate(t.date_sortie))}">
     <div class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy" decoding="async">` : ""}</div>
@@ -52,8 +59,17 @@ function rendreFutur() {
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
   });
+  rendreSuivis();
   if (!Futur.items) return;
-  const items = Futur.filtre === "alertes" ? Futur.items.filter((t) => t.alerte) : Futur.items;
+  const suivis = Futur.filtre === "suivis";
+  const items = Futur.filtre === "alertes" ? Futur.items.filter((t) => t.alerte) : suivis ? Futur.items.filter((t) => t.avec) : Futur.items;
+  if (!items.length && suivis) {
+    box.innerHTML = !Futur.suivis || !Futur.suivis.length ? videHtml("user", "Tu ne suis encore personne",
+      "Dans le casting d'une fiche, touche un acteur ou un réalisateur, puis « Suivre » : ses prochains films arriveront ici.",
+      `<button type="button" class="btn sm" data-palette>${ic("search", "s18")}Chercher une personne</button>`)
+      : videHtml("cal", "Aucun film annoncé", "Les personnes que tu suis n'ont pas encore de film daté.");
+    return;
+  }
   if (!items.length) {
     box.innerHTML = Futur.filtre === "alertes"
       ? videHtml("bell", "Aucune alerte posée", "Touche la cloche d'un film à venir pour être prévenu le jour de sa sortie.",
@@ -78,13 +94,25 @@ function rendreFutur() {
     </section>`).join(""));
 }
 
+/* Les personnes suivies, en ronds, au-dessus de leurs films. */
+function rendreSuivis() {
+  const box = $("#fut-suivis");
+  box.hidden = Futur.filtre !== "suivis" || !(Futur.suivis || []).length;
+  if (!box.hidden) majHtml(box, `<div class="cast">${Futur.suivis.map((p) => htmlPersonne(p, p.metier)).join("")}</div>`);
+}
+
 async function chargerFutur({ forcer = false } = {}) {
   const my = ++Futur._req;
+  api("/api/people/suivies").then(({ personnes }) => {
+    if (my !== Futur._req) return;
+    Futur.suivis = personnes || [];
+    if (Futur.filtre === "suivis") rendreFutur();
+  }).catch(() => {});
   const box = $("#fut-agenda");
   if (!Futur.items) {
     const c = cacheGet("futur");
     if (c && Array.isArray(c.items) && Date.now() - (c.t || 0) < 12 * 3600 * 1000) {
-      Futur.items = c.items.map(retenir);
+      Futur.items = c.items.map(filmFutur);
       rendreFutur();
     } else box.innerHTML = squeletteLignes(6);
   }
@@ -93,7 +121,7 @@ async function chargerFutur({ forcer = false } = {}) {
     if (my !== Futur._req) return;
     cacheSet("futur", { t: Date.now(), items: results });
     const premier = !Futur._quand;
-    Futur.items = results.map(retenir);
+    Futur.items = results.map(filmFutur);
     Futur._quand = Date.now();
     rendreFutur();
     if (premier || forcer) animerEntree(box);
@@ -112,6 +140,12 @@ document.addEventListener("ct:titre", (e) => {
     const t = TITRES.get(el.dataset.k);
     if (t && (!d.titre || memeTitre(t, d.titre))) majElement(el, htmlItemAgenda(t));
   }
+});
+
+/* Une personne suivie ou non : l'agenda se relit (tout de suite s'il est à l'écran). */
+document.addEventListener("ct:suivis", () => {
+  Futur._quand = 0;
+  if (Nav.page === "futur") chargerFutur();
 });
 
 $("#fut-filtre")?.addEventListener("click", (e) => {

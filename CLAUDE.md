@@ -78,14 +78,15 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - `tmdb.py` — client de l'API TMDB.
 - `routes/` — `pages`, `accounts_routes` (Personnes + impersonation),
   `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`,
-  `prefs`, `settings`.
+  `prefs`, `settings`, `propositions` (Swipe, titres écartés, « Et maintenant ? »).
 - `services/` — `posters`, `sync` (upsert par compte), `statistics`,
-  `donnees` (export / import du kit), `notifications` (déclarées au kit),
+  `propositions` (ce qu'on ne propose plus, paquet de Swipe), `personnes`
+  (personnes suivies et leurs sorties), `donnees` (export / import du kit), `notifications` (déclarées au kit),
   `scheduler` (toutes les 6 h), `mcp_tools` (outils `@kit.outil` = routes
   /api/* rejouées en interne), `presets`, `undo`.
 - `static/` — `style.css`, `js/` (scripts classiques sans compilation, portée
   globale partagée, chargés dans l'ordre : `commun`, `cartes`, `menu`,
-  `navigation`, `fiche`, `accueil`, `bibliotheque`, `decouvrir`, `futur`,
+  `navigation`, `fiche`, `series`, `swipe`, `accueil`, `bibliotheque`, `decouvrir`, `futur`,
   `listes`, `profil`, `parametres`, `aide`, `demarrage` — tout démarrage dans
   `demarrage.js`), `icones/` (régénérées par `scripts/generer-icones.py`),
   `logo.svg`, `logo.png`.
@@ -94,7 +95,8 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   `/parametres` y monte les Paramètres communs).
 - `tests/` — essais pytest (outils MCP, export/import, notifications,
   cloisonnement, garde d'identité, anti-CSRF ; `test_fluidite.py` : écritures
-  groupées, état joint, « Annuler », sélection multiple, journal, compression).
+  groupées, état joint, « Annuler », sélection multiple, journal, compression ;
+  `test_choix.py` : rangement, suite, Swipe, écartés, personnes suivies).
 
 ## Conventions
 
@@ -107,6 +109,23 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - Préférences d'affichage par compte (`/api/prefs`) ; un titre changé est
   signalé par l'évènement `ct:titre` et redessiné partout par `majCartes()` ;
   chaque action réversible propose « Annuler » (`toast(…, {annuler})`).
+- **Rangement d'une série** (`titres.rangement` : `cote`, `abandon`, `actif`, ou
+  vide) : c'est le choix fait à la main ; sans choix, une série en cours sans
+  épisode vu depuis deux mois est « de côté » **au calcul** (`_progression`),
+  jamais écrite en base. Cocher un épisode la remet dans « Reprendre ». Le front
+  ne lit que la valeur calculée (`t.rangement`).
+- **Ce qu'on ne propose plus** : table `ecartes` (`non` = « Pas intéressé »,
+  `passe` = passé dans Swipe, 90 jours) et préférence `masquer` (`tout`, `vus`,
+  `rien`). Toute nouvelle rangée de propositions passe par
+  `services/propositions.py`. Évènement `ct:ecarte {titre, on}`.
+- **Swipe** (`js/swipe.js`) : sens demandé par Noë, **vers la gauche = j'aime**,
+  vers la droite = passer (préférence `swipe_sens`), vers le haut = la fiche,
+  toucher = « Déjà vu » ou les épisodes. « Déjà vu » s'enregistre **sans date**.
+- **Suite d'épisodes** : `POST /api/title/<id>/suite` (`nombre`, `date`) ; la fin
+  d'une série appelle `proposerSuite()` (`js/series.js`).
+- **En-têtes sur téléphone** : deux lignes de boutons au plus ; ce qui se replie
+  au défilement est dans `.barre-p`. `.si-tel` / `.si-large` : seulement sur
+  téléphone / seulement sur grand écran.
 - Service worker : celui du kit (`/sw.js`). Incrémenter `VERSION` (et
   `nouveautes.json`) à chaque changement.
 - **Redessiner sans saut** : `majHtml(el, html)` (`commun.js`) à la place de

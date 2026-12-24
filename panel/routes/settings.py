@@ -125,7 +125,8 @@ def repair_data():
 @auth.login_required
 def reset_data():
     """Réinitialise la bibliothèque DE CE COMPTE (titres → cascade visionnages,
-    épisodes, alertes, liste_items ; + listes perso). Conserve les listes
+    épisodes, alertes, liste_items ; + listes perso, titres écartés et
+    personnes suivies). Conserve les listes
     système « À voir » et « Favoris »."""
     cid = auth.compte_courant_id()
     # Une sauvegarde de toute la base d'abord (data/sauvegardes/), gardée sur le serveur.
@@ -138,6 +139,8 @@ def reset_data():
         # Supprimer les titres du compte suffit : les enfants sont en CASCADE.
         conn.execute("DELETE FROM titres WHERE compte_id = ?", (cid,))
         conn.execute("DELETE FROM listes WHERE compte_id = ? AND systeme IS NULL", (cid,))
+        conn.execute("DELETE FROM ecartes WHERE compte_id = ?", (cid,))
+        conn.execute("DELETE FROM personnes_suivies WHERE compte_id = ?", (cid,))
         conn.commit()
     except Exception as exc:  # noqa: BLE001
         conn.rollback()

@@ -5,7 +5,7 @@ Un thread tourne en arrière-plan et, à intervalle régulier :
   saison, dates des épisodes à venir) ;
 - si le module BotPanel est allumé (dans le hub), notifie les **nouveaux
   épisodes** diffusés depuis la dernière vérification et les **alertes de
-  sortie** (film au cinéma / dispo en streaming). Seulement pour les comptes
+  sortie** (film au cinéma / dispo en streaming, film d'une personne suivie). Seulement pour les comptes
   des admins d'Authentik (``kit.comptes()``, ``admin: true``) : BotPanel et
   Discord sont pour Noë. Les bibliothèques des autres personnes ne déclenchent
   aucune notification (elles sont synchronisées quand même).
@@ -25,7 +25,7 @@ from datetime import date, timedelta
 import db
 import passerelle
 from context import get_tmdb
-from services import notifications, sync
+from services import notifications, personnes, sync
 from tmdb import TMDBError
 
 log = logging.getLogger("cinetheque.scheduler")
@@ -81,6 +81,7 @@ def run_checks():
     _check_episodes(notifier and bool(admins), admins)
     if notifier and admins:
         _check_alertes(admins)
+        _check_personnes(admins)
 
 
 def _personne(email):
@@ -111,7 +112,7 @@ def _check_episodes(notifier, admins=frozenset()):
     # revienne dans « Reprendre » sans avoir à la rechercher. Les séries des
     # membres sont synchronisées aussi, mais ne déclenchent PAS de notification.
     series = db.q(
-        """SELECT t.id, t.tmdb_id, t.titre, t.affiche_url, t.statut, c.email
+        """SELECT t.id, t.tmdb_id, t.titre, t.affiche_url, t.statut, t.rangement, c.email
            FROM titres t JOIN comptes c ON c.id = t.compte_id
            WHERE t.type='serie' AND t.statut IN ('en_cours','a_voir','vu')
            AND t.tmdb_id IS NOT NULL"""
@@ -121,7 +122,8 @@ def _check_episodes(notifier, admins=frozenset()):
     for s in series:
         try:
             _sync_serie(tmdb, s)
-            if notifier and (s["email"] or "").lower() in admins:
+            # Série abandonnée : plus de message à chaque épisode.
+            if notifier and (s["email"] or "").lower() in admins and s["rangement"] != "abandon":
                 _notifier_episodes(s)
         except TMDBError:
             continue
@@ -172,6 +174,29 @@ def _notifier_episodes(s):
             affiche=s["affiche_url"] or "", image=e["image"] or s["affiche_url"] or "")
         if envoye:  # échec (botpanel injoignable) : nouvel essai au cycle suivant
             db.run("UPDATE episodes SET notifie=1 WHERE id=?", (e["id"],))
+
+
+def _check_personnes(admins):
+    """Films des personnes suivies qui sortent (cloche posée sur leur page) : même
+    notification qu'une alerte de sortie, une seule fois par film."""
+    comptes = db.q("SELECT DISTINCT c.id, c.email FROM personnes_suivies p "
+                   "JOIN comptes c ON c.id = p.compte_id WHERE p.notifier = 1")
+    tmdb = get_tmdb()
+    for c in comptes:
+        if (c["email"] or "").lower() not in admins:
+            continue
+        try:
+            for f in personnes.sorties_du_jour(c["id"], tmdb):
+                affiche = f.get("affiche") or ""
+                if notifications.envoyer("cine", titre=f"{f['titre']} · {f['personne']}",
+                                         canal="cinéma", personne=_personne(c["email"]),
+                                         affiche=affiche, image=affiche):
+                    personnes.noter_envoyee(c["id"], f["tmdb_id"])
+        except TMDBError:
+            continue
+        except Exception as exc:  # noqa: BLE001
+            db.rollback_open()
+            log.warning("Personnes suivies de %s ignorées pour ce cycle : %s", c["id"], exc)
 
 
 # Modes qui comptent comme « dispo en streaming » (pas la location ni l'achat).

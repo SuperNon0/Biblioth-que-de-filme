@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, request
 
@@ -16,13 +16,14 @@ import db
 import genres as genres_fr
 import settings_store
 from context import get_tmdb
-from services import sync, undo
+from services import propositions, sync, undo
 from tmdb import TMDBError, canon_platform
 
 bp = Blueprint("library", __name__, url_prefix="/api")
 log = logging.getLogger("cinetheque.library")
 
 STATUTS = {"vu", "a_voir", "en_cours"}
+RANGEMENTS = ("cote", "abandon", "actif")
 TRIS = {
     "ajout": "date_ajout DESC",
     "titre": "titre COLLATE NOCASE ASC",
@@ -36,7 +37,7 @@ TRIS = {
 # /api/title/<id> : renvoyer `SELECT *` faisait ~6 Ko par titre, soit ~3 Mo
 # pour une bibliothèque de 500 titres à chaque affichage sur téléphone.
 CARTE_COLS = ("id", "tmdb_id", "type", "titre", "annee", "affiche", "note_tmdb",
-              "genres", "statut", "favori", "date_ajout", "nb_saisons", "date_sortie")
+              "genres", "statut", "favori", "date_ajout", "nb_saisons", "date_sortie", "duree")
 
 
 def carte_cols(alias=""):
@@ -62,13 +63,14 @@ def mes_plateformes():
     return {canon_platform(n).lower() for n in settings_store.get("mes_plateformes") or []}
 
 
-def plateforme_incluse(plateformes, mes):
-    """Première de MES plateformes où le titre est inclus : {nom, logo} ou None."""
+def plateformes_incluses(plateformes, mes):
+    """MES plateformes où le titre est inclus : [{nom, logo}], sans doublon."""
+    out = {}
     for p in plateformes or []:
         nom = canon_platform(p.get("nom"))
         if nom and nom.lower() in mes and p.get("mode", "") in MODES_INCLUS:
-            return {"nom": nom, "logo": p.get("logo")}
-    return None
+            out.setdefault(nom.lower(), {"nom": nom, "logo": p.get("logo")})
+    return list(out.values())
 
 
 def annotate_cards(rows):
@@ -105,17 +107,20 @@ def annotate_cards(rows):
                           f"({','.join('?' * len(lot))})", lot):
                 plats[p["id"]] = p["plateformes"]
         for row in out:
-            d = plateforme_incluse(db.jload(plats.get(row["id"]), []), mes)
+            d = plateformes_incluses(db.jload(plats.get(row["id"]), []), mes)
             if d:
-                row["dispo"] = d
+                row["dispo"] = d[0]
+                if len(d) > 1:           # pour le filtre par plateforme
+                    row["dispos"] = [p["nom"] for p in d]
     return out
 
 
-def _mark_seen(titre_id, typ, lot=None):
+def _mark_seen(titre_id, typ, lot=None, sans_date=False):
     """Fait qu'un titre marqué « vu » compte dans les statistiques.
 
-    - Film : ajoute un visionnage « déjà vu » (date NULL) s'il n'y en a aucun,
-      donc sans forcer de date. Les re-visionnages s'ajoutent depuis la fiche.
+    - Film : ajoute un visionnage daté d'aujourd'hui s'il n'y en a aucun ; avec
+      ``sans_date`` (« déjà vu » dans Swipe), un visionnage sans date, hors du
+      journal. Les re-visionnages s'ajoutent depuis la fiche.
     - Série : marque tous les épisodes comme vus (comptent dans le temps passé).
 
     ``lot`` (facultatif) retient de quoi annuler ces changements.
@@ -125,8 +130,9 @@ def _mark_seen(titre_id, typ, lot=None):
         if not db.q1("SELECT 1 FROM visionnages WHERE titre_id = ? LIMIT 1", (titre_id,)):
             lot.ajoute("visionnages", db.run(
                 "INSERT OR IGNORE INTO visionnages (titre_id, date, cree) VALUES (?,?,?)",
-                (titre_id, time.strftime("%Y-%m-%d"), int(time.time()))))
-            lot.ajoute("journal", db.log_event(titre_id, "film"))
+                (titre_id, None if sans_date else time.strftime("%Y-%m-%d"), int(time.time()))))
+            if not sans_date:
+                lot.ajoute("journal", db.log_event(titre_id, "film"))
     else:
         lot.episodes(titre_id)
         # Épisodes déjà diffusés seulement : une saison à venir cochée d'avance
@@ -136,9 +142,32 @@ def _mark_seen(titre_id, typ, lot=None):
                    WHERE titre_id = ? AND {sync.ep_diffuse_sql()}""", (titre_id,))
 
 
+# Une série en cours sans épisode vu depuis ce délai se range dans « À reprendre
+# un jour » ; un nouvel épisode vu la ramène dans « Reprendre ».
+JOURS_PAUSE = 60
+
+
+def _rangement(serie, prochain, vu_le):
+    """Où ranger une série en cours : None (je la regarde), ``cote`` ou ``abandon``.
+
+    Un choix fait à la main l'emporte. Sinon, elle est mise de côté après deux mois
+    sans épisode vu, sauf si le prochain épisode vient de sortir (nouvelle saison),
+    si elle vient d'être ajoutée ou reprise (« Reprendre » : ``actif``)."""
+    if serie["statut"] != "en_cours":
+        return None
+    if serie["rangement"] in ("cote", "abandon"):
+        return serie["rangement"]
+    reperes = [vu_le, (prochain or {}).get("date_diff") or ""]
+    for ts in (serie["date_ajout"], serie["rangement_le"] if serie["rangement"] == "actif" else None):
+        if ts:
+            reperes.append(date.fromtimestamp(ts).isoformat())
+    return "cote" if max(reperes) < (date.today() - timedelta(days=JOURS_PAUSE)).isoformat() else None
+
+
 def annotate_series_progress(rows):
-    """Ajoute à des lignes de séries : progression (``total_ep``/``vus_ep``) et
-    prochain épisode (``next_saison``/``next_numero``) — pour « où j'en suis ».
+    """Ajoute à des lignes de séries : progression (``total_ep``/``vus_ep``),
+    prochain épisode (``next_saison``/``next_numero``) — pour « où j'en suis » — et
+    ``rangement`` (``cote`` ou ``abandon``) si elle n'est plus regardée.
 
     Le « prochain épisode » gère aussi le **re-visionnage** : s'il ne reste aucun
     épisode non vu, on propose le premier épisode **moins revu que le maximum**
@@ -153,6 +182,8 @@ def annotate_series_progress(rows):
                       FROM episodes WHERE titre_id IN ({marks})
                       ORDER BY titre_id, saison, numero""", ids):
         eps_by.setdefault(e["titre_id"], []).append(e)
+    series = {s["id"]: s for s in db.q(
+        f"SELECT id, statut, rangement, rangement_le, date_ajout FROM titres WHERE id IN ({marks})", ids)}
     today = date.today().isoformat()
     for r in rows:
         if r.get("type") != "serie":
@@ -188,6 +219,9 @@ def annotate_series_progress(rows):
             r["next_numero"] = nxt["numero"]
             r["next_nom"] = nxt["nom"]
             r["next_duree"] = nxt["duree"]
+        rangement = _rangement(series[r["id"]], nxt, vu_le)
+        if rangement:
+            r["rangement"] = rangement
         # Prochaine diffusion annoncée (saison à venir) : date du 1er épisode.
         futur = next((e for e in tous if e.get("date_diff") and e["date_diff"] > today), None)
         if futur is not None:
@@ -308,6 +342,7 @@ def add():
         return jsonify(error="Titre invalide."), 400
     if statut not in STATUTS:
         return jsonify(error="Statut invalide (a_voir, en_cours ou vu)."), 400
+    sans_date = bool(data.get("sans_date"))   # « déjà vu », on ne sait plus quand
     tmdb = get_tmdb()
     try:
         detail = tmdb.movie(tmdb_id) if typ == "film" else tmdb.tv(tmdb_id)
@@ -341,7 +376,7 @@ def add():
         _sync_episodes_bg(tmdb, titre_id, tmdb_id, detail.get("saisons", []), statut)
     elif statut == "vu":
         with db.ensemble():
-            _mark_seen(titre_id, typ, lot if existant else None)
+            _mark_seen(titre_id, typ, lot if existant else None, sans_date)
     return _reponse(titre_id, lot, id=titre_id)
 
 
@@ -435,7 +470,10 @@ def card(titre_id):
 @bp.patch("/library/<int:titre_id>")
 @auth.login_required
 def update(titre_id):
-    """Change le statut ou le favori d'un titre."""
+    """Change le statut, le favori ou le rangement d'un titre.
+
+    ``rangement`` (série en cours) : ``cote`` = à reprendre un jour, ``abandon`` =
+    abandonnée, ``actif`` = je la regarde. Rien de ce qui est vu ne change."""
     data = request.get_json(silent=True) or {}
     cid = auth.compte_courant_id()
     row = db.q1("SELECT id, type FROM titres WHERE id = ? AND compte_id = ?", (titre_id, cid))
@@ -443,14 +481,19 @@ def update(titre_id):
         return jsonify(error="Titre introuvable."), 404
     if "statut" in data and data["statut"] not in STATUTS:
         return jsonify(error="Statut invalide (a_voir, en_cours ou vu)."), 400
+    if "rangement" in data and (row["type"] != "serie" or data["rangement"] not in RANGEMENTS):
+        return jsonify(error="Rangement invalide : cote, abandon ou actif, pour une série."), 400
     lot = undo.Lot()
     with db.ensemble():
-        lot.colonnes("titres", titre_id, ["statut", "favori"])
+        lot.colonnes("titres", titre_id, ["statut", "favori", "rangement", "rangement_le"])
         if "statut" in data:
-            db.run("UPDATE titres SET statut = ? WHERE id = ? AND compte_id = ?",
+            db.run("UPDATE titres SET statut = ?, rangement = NULL WHERE id = ? AND compte_id = ?",
                    (data["statut"], titre_id, cid))
             if data["statut"] == "vu":
                 _mark_seen(titre_id, row["type"], lot)
+        if "rangement" in data:
+            db.run("UPDATE titres SET rangement = ?, rangement_le = ? WHERE id = ? AND compte_id = ?",
+                   (data["rangement"], int(time.time()), titre_id, cid))
         if "favori" in data:
             db.run("UPDATE titres SET favori = ? WHERE id = ? AND compte_id = ?",
                    (1 if data["favori"] else 0, titre_id, cid))
@@ -532,7 +575,8 @@ def lot_titres():
                 continue
             elif row["type"] == "serie":
                 eps = [e for e in titles_mod._episodes_serie(i) if e["diffuse"]]
-                if not eps or not titles_mod.marquer_groupe(i, eps, "seen", lot):
+                if not eps or not titles_mod.marquer_groupe(
+                        i, eps, "seen", lot, jour=date.today().isoformat()):
                     continue
             else:
                 lot.colonnes("titres", i, ["statut"])
@@ -573,12 +617,10 @@ def to_add():
         pool = top.result() + pop.result()
     except TMDBError as exc:
         return jsonify(error=str(exc)), 502
-    connus = {r["tmdb_id"] for r in
-              db.q("SELECT tmdb_id FROM titres WHERE tmdb_id IS NOT NULL AND type = 'film' "
-                   "AND compte_id = ?", (auth.compte_courant_id(),))}
+    connus = propositions.a_cacher(auth.compte_courant_id(), "tout")
     seen, out = set(), []
-    for r in pool:
-        if r["tmdb_id"] in connus or r["tmdb_id"] in seen:
+    for r in propositions.garder(pool, connus):
+        if r["tmdb_id"] in seen:
             continue
         seen.add(r["tmdb_id"])
         out.append(r)

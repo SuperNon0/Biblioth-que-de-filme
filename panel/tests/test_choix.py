@@ -1,0 +1,297 @@
+"""v31.3 : séries mises de côté, plusieurs épisodes à une date, « Pas intéressé », Swipe,
+titres déjà vus retirés des propositions, personnes suivies, « Et maintenant ? »."""
+import time
+from datetime import date, timedelta
+
+import pytest
+from conftest import ECRIRE, poster
+
+HIER = (date.today() - timedelta(days=1)).isoformat()
+IL_Y_A_3_MOIS = (date.today() - timedelta(days=95)).isoformat()
+DEMAIN = (date.today() + timedelta(days=1)).isoformat()
+
+
+def bref(i, type_="film", sortie="2020-05-01", titre=None):
+    return {"tmdb_id": i, "type": type_, "titre": titre or f"Titre {i}", "annee": 2020, "date_sortie": sortie,
+            "affiche": f"https://image.tmdb.org/t/p/w500/{i}.jpg", "fond": None, "note_tmdb": 7.0, "resume": ""}
+
+
+class FauxTMDB:
+    """Un petit catalogue : 200 films (1 à 200) et 200 séries (1001 à 1200), 20 par page."""
+    region = "FR"
+
+    def __init__(self):
+        self.personnes = {}
+        self.recos = {}
+
+    def _page(self, media, page):
+        base, type_ = (0, "film") if media == "movie" else (1000, "serie")
+        return [bref(base + i, type_) for i in range((page - 1) * 20 + 1, min(page * 20, 200) + 1)]
+
+    def discover(self, media="movie", page=1, **_):
+        return {"results": self._page(media, page), "page": page, "total_pages": 10}
+
+    def recommendations(self, media, tmdb_id, page=1):
+        return self.recos.get(tmdb_id, []) if page == 1 else []
+
+    def person(self, i):
+        return {"films": [], "a_venir": [], "recents": [], "metier": "Interprétation", "photo": None,
+                **self.personnes[i]}
+
+    def upcoming_page(self, page=1):
+        return {"results": [bref(300, sortie=DEMAIN)], "total_pages": 1}
+
+    def sortie_salles(self, _):
+        return None
+
+
+@pytest.fixture()
+def tmdb(monkeypatch):
+    faux = FauxTMDB()
+    from routes import discover, people, propositions
+    from services import scheduler
+    for module in (discover, people, propositions, scheduler):
+        monkeypatch.setattr(module, "get_tmdb", lambda: faux)
+    return faux
+
+
+def carte(client, tid):
+    return client.get(f"/api/library/{tid}").get_json()["titre"]
+
+
+def vieillir(app, tid, jour, ajout=None):
+    """La série n'a pas été regardée depuis ce jour."""
+    import db
+    with app.app_context():
+        db.run("UPDATE episodes SET derniere_vue = ? WHERE titre_id = ? AND vu = 1", (jour, tid))
+        db.run("UPDATE titres SET date_ajout = ? WHERE id = ?",
+               (ajout or int(time.time()) - 200 * 86400, tid))
+
+
+# --------------------------------------------------------------- plusieurs épisodes
+def test_plusieurs_episodes_hier_soir(client, base):
+    tid = base.serie(5)
+    r = poster(client, f"/api/title/{tid}/suite?etat=1", {"nombre": 3, "date": HIER}).get_json()
+    assert (r["touches"], r["premier"], r["dernier"]) == (3, [1, 1], [1, 3])
+    assert r["etat"]["titre"]["next_numero"] == 4 and r["etat"]["titre"]["vu_le"] == HIER
+    lignes = base.lire("SELECT label, cree FROM journal WHERE titre_id = ? ORDER BY cree", tid)
+    assert [x["label"][:6] for x in lignes] == ["S01E01", "S01E02", "S01E03"]      # dans l'ordre
+    assert {date.fromtimestamp(x["cree"]).isoformat() for x in lignes} == {HIER}
+    poster(client, "/api/undo", {"jeton": r["annuler"]})
+    assert not base.lire("SELECT 1 FROM journal WHERE titre_id = ?", tid)
+    assert not base.lire("SELECT 1 FROM episodes WHERE titre_id = ? AND vu = 1", tid)
+
+
+def test_plusieurs_episodes_refus(client, base):
+    tid = base.serie(2)
+    assert poster(client, f"/api/title/{tid}/suite", {"nombre": 0}).status_code == 400
+    assert poster(client, f"/api/title/{tid}/suite", {"nombre": "trois"}).status_code == 400
+    assert poster(client, f"/api/title/{tid}/suite", {"nombre": 1, "date": DEMAIN}).status_code == 400
+    # Plus que demandé : on s'arrête aux épisodes diffusés, la série est finie.
+    r = poster(client, f"/api/title/{tid}/suite?etat=1", {"nombre": 9}).get_json()
+    assert r["touches"] == 2 and r["etat"]["titre"]["statut"] == "vu"
+    # Déjà toute vue : on la revoit depuis le début.
+    r = poster(client, f"/api/title/{tid}/suite", {"nombre": 1}).get_json()
+    assert r["premier"] == [1, 1] and base.lire(
+        "SELECT nb_vues FROM episodes WHERE titre_id = ? ORDER BY numero", tid)[0]["nb_vues"] == 2
+
+
+def test_revoir_un_jour_plus_ancien_garde_la_derniere_date(client, base):
+    tid = base.serie(1, a_venir=0)
+    poster(client, f"/api/title/{tid}/episode/1/1/toggle", {"action": "seen"})
+    poster(client, f"/api/title/{tid}/episode/1/1/toggle", {"action": "revu", "date": HIER})
+    ep = base.lire("SELECT nb_vues, derniere_vue FROM episodes WHERE titre_id = ?", tid)[0]
+    assert ep == {"nb_vues": 2, "derniere_vue": date.today().isoformat()}
+
+
+def test_episode_deja_vu_sans_date(client, base):
+    tid = base.serie(3)
+    poster(client, f"/api/title/{tid}/mark-upto", {"saison": 1, "numero": 2, "sans_date": True})
+    eps = base.lire("SELECT vu, derniere_vue FROM episodes WHERE titre_id = ? ORDER BY numero", tid)
+    assert [e["vu"] for e in eps][:3] == [1, 1, 0] and not any(e["derniere_vue"] for e in eps)
+    assert not base.lire("SELECT 1 FROM journal WHERE titre_id = ?", tid)
+
+
+# ---------------------------------------------------------------- mettre de côté
+def test_mise_de_cote_apres_deux_mois(app, client, base):
+    tid = base.serie(5)
+    poster(client, f"/api/title/{tid}/suite", {"nombre": 2})
+    assert "rangement" not in carte(client, tid)
+    vieillir(app, tid, IL_Y_A_3_MOIS)
+    assert carte(client, tid)["rangement"] == "cote"
+    assert client.get(f"/api/title/{tid}").get_json()["titre"]["rangement"] == "cote"   # la fiche dit pareil
+    d = client.get("/api/suggestions?bloc=reprendre").get_json()
+    assert [t["id"] for t in d["reprendre"]] == [] and [t["id"] for t in d["cote"]] == [tid]
+    # « Reprendre » la ramène, sans rien changer à ce qui est vu.
+    r = poster(client, f"/api/library/{tid}?etat=1", {"rangement": "actif"}, "patch").get_json()
+    assert r["etat"]["titre"].get("rangement") is None and r["etat"]["titre"]["vus_ep"] == 2
+    poster(client, "/api/undo", {"jeton": r["annuler"]})
+    assert carte(client, tid)["rangement"] == "cote"
+    # Un épisode vu aussi.
+    poster(client, f"/api/title/{tid}/suite", {"nombre": 1})
+    assert "rangement" not in carte(client, tid)
+
+
+def test_nouvelle_saison_ramene_la_serie(app, client, base):
+    import db
+    tid = base.serie(5)
+    poster(client, f"/api/title/{tid}/suite", {"nombre": 5})
+    vieillir(app, tid, IL_Y_A_3_MOIS)
+    with app.app_context():
+        db.run("INSERT INTO episodes (titre_id, saison, numero, nom, date_diff) VALUES (?, 2, 1, 'Retour', ?)",
+               (tid, HIER))
+        db.run("UPDATE titres SET statut = 'en_cours' WHERE id = ?", (tid,))
+    assert "rangement" not in carte(client, tid)
+
+
+def test_serie_abandonnee(client, base):
+    tid = base.serie(5)
+    poster(client, f"/api/title/{tid}/suite", {"nombre": 2})
+    poster(client, f"/api/library/{tid}", {"rangement": "abandon"}, "patch")
+    d = client.get("/api/suggestions?bloc=reprendre").get_json()
+    assert d == {"reprendre": [], "cote": []}
+    assert carte(client, tid)["rangement"] == "abandon" and carte(client, tid)["vus_ep"] == 2
+    r = poster(client, f"/api/title/{tid}/episode/1/3/toggle", {"action": "seen"}).get_json()
+    assert r["serie"]["rangement"] is None                      # regardée de nouveau
+    poster(client, "/api/undo", {"jeton": r["annuler"]})
+    assert carte(client, tid)["rangement"] == "abandon"
+    film = base.titre()
+    assert poster(client, f"/api/library/{film}", {"rangement": "cote"}, "patch").status_code == 400
+    assert poster(client, f"/api/library/{tid}", {"rangement": "ailleurs"}, "patch").status_code == 400
+
+
+# ------------------------------------------------------------------- propositions
+def connus(app, base, *ids, type_="film", statut="vu"):
+    import db
+    for i in ids:
+        tid = base.titre(f"Titre {i}", type_, statut)
+        with app.app_context():
+            db.run("UPDATE titres SET tmdb_id = ? WHERE id = ?", (i, tid))
+
+
+def test_decouvrir_sans_mes_titres(app, client, base, tmdb):
+    connus(app, base, *range(1, 13))
+    connus(app, base, 13, statut="a_voir")
+    d = client.get("/api/discover?type=film").get_json()
+    ids = [t["tmdb_id"] for t in d["results"]]
+    assert not set(ids) & set(range(1, 14)) and len(ids) >= 16      # complétée par la page 2
+    assert (d["page"], d["caches"]) == (2, 13)
+    poster(client, "/api/prefs", {"masquer": "vus"})
+    assert 13 in [t["tmdb_id"] for t in client.get("/api/discover?type=film").get_json()["results"]]
+    poster(client, "/api/prefs", {"masquer": "rien"})
+    d = client.get("/api/discover?type=film").get_json()
+    assert d["page"] == 1 and d["results"][0]["statut"] == "vu"
+
+
+def test_pas_interesse(client, base, tmdb):
+    poster(client, "/api/ecartes", {"tmdb_id": 2, "type": "film", "titre": "Titre 2"})
+    assert 2 not in [t["tmdb_id"] for t in client.get("/api/discover?type=film").get_json()["results"]]
+    assert [t["titre"] for t in client.get("/api/ecartes").get_json()["titres"]] == ["Titre 2"]
+    # Passé dans Swipe ensuite : il reste refusé.
+    poster(client, "/api/ecartes", {"tmdb_id": 2, "type": "film", "raison": "passe"})
+    assert len(client.get("/api/ecartes").get_json()["titres"]) == 1
+    poster(client, "/api/ecartes/remettre", {"tmdb_id": 2, "type": "film"})
+    assert 2 in [t["tmdb_id"] for t in client.get("/api/discover?type=film").get_json()["results"]]
+    assert poster(client, "/api/ecartes", {"tmdb_id": 2, "type": "livre"}).status_code == 400
+
+
+def test_pas_interesse_reste_chez_soi(client, base, tmdb, en_tant_que):
+    poster(client, "/api/ecartes", {"tmdb_id": 5, "type": "film"})
+    en_tant_que("autre@exemple.fr", admin=False)
+    assert client.get("/api/ecartes").get_json()["titres"] == []
+
+
+def test_swipe(app, client, base, tmdb):
+    connus(app, base, *range(1, 101), statut="a_voir")
+    for i in range(101, 121):
+        poster(client, "/api/ecartes", {"tmdb_id": i, "type": "film", "raison": "passe"})
+    ids = [t["tmdb_id"] for t in client.get("/api/swipe?type=film").get_json()["results"]]
+    assert ids and len(ids) == len(set(ids)) and min(ids) > 120
+    types = {t["type"] for t in client.get("/api/swipe?type=tout").get_json()["results"]}
+    assert "serie" in types
+
+
+def test_deja_vu_sans_date(client, base, monkeypatch):
+    from routes import library
+    monkeypatch.setattr(library, "get_tmdb", lambda: type("T", (), {
+        "movie": lambda self, i: {**bref(i), "genres": [], "affiche": None}})())
+    r = poster(client, "/api/library?etat=fiche", {"tmdb_id": 50, "type": "film", "statut": "vu",
+                                                   "sans_date": True}).get_json()
+    assert r["etat"]["titre"]["statut"] == "vu" and r["etat"]["titre"]["nb_vues"] == 1
+    assert r["etat"]["visionnages"][0]["date"] is None and r["etat"]["journal"] == []
+
+
+def test_et_maintenant(app, client, base, tmdb):
+    import db
+    finie = base.serie(1, a_venir=0)
+    connus(app, base, 1001, 1002, type_="serie", statut="a_voir")
+    connus(app, base, 1003, type_="serie", statut="vu")
+    with app.app_context():
+        db.run("UPDATE titres SET tmdb_id = 1050, genres = '[\"Drame\", \"Crime\"]' WHERE id = ?", (finie,))
+        db.run("UPDATE titres SET genres = '[\"Crime\", \"Drame\"]' WHERE tmdb_id = 1001 AND compte_id = ?",
+               (base.compte_id,))
+    tmdb.recos[1050] = [bref(i, "serie") for i in (1003, 1060, 1002, 1061)]
+    d = client.get(f"/api/title/{finie}/et-maintenant").get_json()
+    # À voir et recommandée, puis à voir du même genre, puis une nouvelle ; jamais une déjà vue.
+    assert [t["tmdb_id"] for t in d["results"]] == [1002, 1001, 1060]
+    assert client.get(f"/api/title/{base.titre()}/et-maintenant").status_code == 404
+
+
+# --------------------------------------------------------------- personnes suivies
+def test_suivre_une_personne(client, base, tmdb):
+    tmdb.personnes[7] = {"id": 7, "nom": "Ada Réal", "a_venir": [bref(300, sortie=DEMAIN), bref(301, sortie="2999-01-01")]}
+    assert client.get("/api/person/7").get_json()["suivie"] is False
+    assert poster(client, "/api/person/7/suivre").get_json()["a_venir"] == 2
+    assert client.get("/api/person/7").get_json()["suivie"] is True
+    futur = {t["tmdb_id"]: t.get("avec") for t in client.get("/api/upcoming").get_json()["results"]}
+    assert futur == {300: ["Ada Réal"], 301: ["Ada Réal"]}
+    assert client.delete("/api/person/7/suivre", headers=ECRIRE).status_code == 200
+    assert client.delete("/api/person/7/suivre", headers=ECRIRE).status_code == 404
+    assert client.get("/api/people/suivies").get_json()["personnes"] == []
+
+
+def test_sortie_d_une_personne_suivie_annoncee_une_fois(app, client, base, tmdb, monkeypatch):
+    from services import notifications, scheduler
+    email = base.lire("SELECT email FROM comptes WHERE id = ?", base.compte_id)[0]["email"]
+    aujourd_hui = date.today().isoformat()
+    tmdb.personnes[8] = {"id": 8, "nom": "Bo Joue", "recents": [bref(400, sortie=aujourd_hui, titre="Le Film")]}
+    envois = []
+    monkeypatch.setattr(notifications, "envoyer", lambda slug, **v: envois.append((slug, v["titre"])) or True)
+    poster(client, "/api/person/8/suivre")
+    with app.app_context():
+        scheduler._check_personnes({email})
+    assert envois == []                                          # la cloche n'est pas posée
+    poster(client, "/api/person/8/suivre", {"notifier": True})
+    with app.app_context():
+        scheduler._check_personnes({email})
+        scheduler._check_personnes({email})
+        scheduler._check_personnes(set())
+    assert envois == [("cine", "Le Film · Bo Joue")]
+
+
+# ------------------------------------------------------------- réglages et données
+def test_nouvelle_rangee_a_sa_place():
+    from routes.prefs import _rangees
+    choix = [{"id": k, "on": k != "top"} for k in ("tendances", "reprendre", "top")]
+    ids = [r["id"] for r in _rangees(choix)]
+    assert ids[0] == "tendances" and ids.index("cote") == ids.index("reprendre") + 1
+    assert len(ids) == len(set(ids)) and [r["on"] for r in _rangees(choix) if r["id"] == "top"] == [False]
+
+
+def test_export_et_import_des_choix(app, client, base, tmdb):
+    from services import donnees
+    tmdb.personnes[9] = {"id": 9, "nom": "Cléo"}
+    poster(client, "/api/ecartes", {"tmdb_id": 3, "type": "film", "titre": "Titre 3",
+                                    "affiche": "javascript:alert(1)"})
+    poster(client, "/api/person/9/suivre", {"notifier": True})
+    with app.test_request_context("/"):
+        import auth
+        from unittest import mock
+        with mock.patch.object(auth, "compte_courant_id", lambda: base.compte_id):
+            dump = donnees.exporter()
+            assert dump["ecartes"][0]["affiche"] is None
+            donnees.importer({**dump, "ecartes": [], "personnes_suivies": dump["personnes_suivies"]}, True)
+            assert donnees.exporter()["ecartes"] == []
+            ancien = {k: v for k, v in dump.items() if k not in donnees.TABLES_COMPTE}
+            donnees.importer(ancien, True)                       # fichier d'avant la v31.3
+    assert [p["nom"] for p in client.get("/api/people/suivies").get_json()["personnes"]] == ["Cléo"]

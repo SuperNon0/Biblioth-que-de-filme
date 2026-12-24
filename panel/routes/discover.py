@@ -19,9 +19,15 @@ from context import get_tmdb
 from routes import prefs as prefs_mod
 from routes.library import (annotate_cards, annotate_library, annotate_series_progress,
                             carte_cols, mes_plateformes)
+from services import personnes, propositions
 from tmdb import TMDBError, canon_platform
 
 bp = Blueprint("discover", __name__, url_prefix="/api")
+
+# Rangée de l'accueil complétée si elle garde moins de titres que ça.
+COURTE = 10
+# Découvrir : pages TMDB lues au plus pour remplir une page une fois mes titres retirés.
+PAGES_COMPLETEES = 4
 
 # Appels TMDB lancés en parallèle (on attend le réseau, pas le processeur) :
 # l'accueil enchaînait ~18 requêtes l'une après l'autre (~1,2 s en prod).
@@ -39,8 +45,15 @@ SORTS_SERIE = {
 }
 
 
+REPRENDRE_MAX = 20
+
+
 def _reprendre():
-    """Séries en cours à continuer (au moins un épisode vu, pas terminées).
+    """Séries en cours : ``(à continuer, à reprendre un jour)``.
+
+    Les premières ont au moins un épisode vu et ne sont pas terminées ; les
+    secondes sont mises de côté, à la main ou après deux mois sans épisode
+    (``library._rangement``). Une série abandonnée n'est dans aucune des deux.
 
     On renvoie le statut et la progression (épisodes vus/total + prochain
     épisode) pour que la carte affiche le badge « En cours » et « ▸ S x E y »,
@@ -59,11 +72,12 @@ def _reprendre():
            LEFT JOIN episodes e ON e.titre_id = t.id AND e.vu = 1
            WHERE t.type='serie' AND t.statut='en_cours' AND t.compte_id = ?
            GROUP BY t.id
-           ORDER BY derniere_activite DESC, t.maj DESC
-           LIMIT 20""",
+           ORDER BY derniere_activite DESC, t.maj DESC""",
         (auth.compte_courant_id(),)
     )
-    return annotate_series_progress(rows)
+    annotate_series_progress(rows)
+    return ([r for r in rows if not r.get("rangement")][:REPRENDRE_MAX],
+            [r for r in rows if r.get("rangement") == "cote"])
 
 
 @bp.get("/suggestions")
@@ -80,10 +94,12 @@ def suggestions():
     if request.args.get("bloc") == "reprendre":
         # Séries en cours seulement (aucun appel TMDB) : l'accueil les affiche
         # tout de suite, sans attendre les suggestions.
-        return jsonify(reprendre=_reprendre())
+        reprendre, cote = _reprendre()
+        return jsonify(reprendre=reprendre, cote=cote)
     mkeys = ["movie", "tv"] if media == "all" else \
         (["tv"] if media == "tv" else ["movie"])
     tmdb = get_tmdb()
+    cid = auth.compte_courant_id()
     seen, blocs = set(), []
 
     def add(cle, titre, items):
@@ -99,22 +115,37 @@ def suggestions():
             blocs.append({"cle": cle, "titre": titre, "items": uniq[:20]})
 
     # Rangées choisies dans les paramètres (A3) : ordre et rangées masquées.
-    choix = prefs_mod.lire(auth.compte_courant_id())["rangees"]
+    mes_prefs = prefs_mod.lire(cid)
+    choix = mes_prefs["rangees"]
     ordre = {r["id"]: i for i, r in enumerate(choix)}
     actives = {r["id"] for r in choix if r["on"]}
 
-    # Reprendre (local) — marqués vus pour ne pas les reproposer ailleurs.
-    reprendre = _reprendre() if "reprendre" in actives else []
-    for r in reprendre:
+    # Mes séries (local) — marquées vues pour ne pas les reproposer ailleurs.
+    reprendre, cote = _reprendre()
+    locales = {"reprendre": ("Reprendre", reprendre), "cote": ("À reprendre un jour", cote)}
+    for r in reprendre + cote:
         if r.get("tmdb_id"):
             seen.add((r["tmdb_id"], r["type"]))
+
+    # Ce qui n'est plus proposé (« Pas intéressé », déjà vu, déjà dans ma
+    # bibliothèque). « Bientôt au cinéma » garde mes films : c'est là que se pose
+    # et se retire l'alerte.
+    refuses = propositions.ecartes(cid)
+    caches = propositions.a_cacher(cid, mes_prefs["masquer"])
+
+    def gardes(sorte, items):
+        return propositions.garder(items, refuses if sorte == "bientot" else caches)
 
     def label(mk, txt):
         return (("Séries" if mk == "tv" else "Films") + " · " + txt
                 if media == "all" else txt)
 
-    def results(fn, **kw):
-        return lambda: fn(**kw)["results"]
+    def pages(fn, *args, page=1, **kw):
+        """Appel d'une page TMDB ; ``appel(1)`` donne la page suivante."""
+        def appel(plus=0):
+            r = fn(*args, page=page + plus, **kw)
+            return r["results"] if isinstance(r, dict) else r
+        return appel
 
     # Rangées dans l'ordre d'origine : (sorte, clé, titre, appel TMDB). Les
     # tirages au hasard (pages, genres) se font ici ; les appels partent en
@@ -127,18 +158,18 @@ def suggestions():
             quoi = "regardé la série" if base["type"] == "serie" else "aimé"
             rangees.append(("perso", f"perso_{base['tmdb_id']}",
                             f"Parce que tu as {quoi} « {base['titre']} »",
-                            partial(tmdb.recommendations, bmedia, base["tmdb_id"],
-                                    page=random.randint(1, 2))))
+                            pages(tmdb.recommendations, bmedia, base["tmdb_id"],
+                                  page=random.randint(1, 2))))
     rangees.append(("tendances", "tendances", "Tendances cette semaine",
-                    partial(tmdb.trending, media, "week")))
+                    pages(tmdb.trending, media, "week")))
     if "movie" in mkeys:
         rangees.append(("cinema", "cinema", "Au cinéma en ce moment",
-                        partial(tmdb.now_playing, random.randint(1, 3))))
+                        pages(tmdb.now_playing, page=random.randint(1, 3))))
         rangees.append(("bientot", "bientot", "Bientôt au cinéma",
-                        partial(_sorties, tmdb, 2)))
+                        lambda plus=0: [] if plus else _sorties(tmdb, 2)))
     if "tv" in mkeys and media == "all":
         rangees.append(("tv_tendances", "tv_tendances", "Séries tendances",
-                        partial(tmdb.trending, "tv", "week")))
+                        pages(tmdb.trending, "tv", "week")))
     # Par genre (tes goûts, mélangés) — pour chaque média demandé.
     if "genres" in actives:
         for mk in mkeys:
@@ -147,39 +178,53 @@ def suggestions():
             for gid, gname in genres[:(1 if media == "all" else 3)]:
                 rangees.append(("genres", f"genre_{mk}_{gid}",
                                 label(mk, genres_fr.libelle(gname)),
-                                results(tmdb.discover, media=mk, genre=gid,
-                                        sort_by="popularity.desc",
-                                        page=random.randint(1, 3))))
+                                pages(tmdb.discover, media=mk, genre=gid,
+                                      sort_by="popularity.desc",
+                                      page=random.randint(1, 3))))
     # Pépites, populaires et mieux notés — films ET séries.
     for mk in mkeys:
         rangees.append(("pepites", f"pepites_{mk}", label(mk, "Pépites à découvrir"),
-                        results(tmdb.discover, media=mk, sort_by="vote_average.desc",
-                                vote_count_gte=600, page=random.randint(1, 4))))
+                        pages(tmdb.discover, media=mk, sort_by="vote_average.desc",
+                              vote_count_gte=600, page=random.randint(1, 4))))
         rangees.append(("top", f"top_{mk}", label(mk, "Les mieux notés"),
-                        partial(tmdb.top_rated, mk, page=random.randint(1, 3))))
+                        pages(tmdb.top_rated, mk, page=random.randint(1, 3))))
         rangees.append(("pop", f"pop_{mk}", label(mk, "Populaires"),
-                        partial(tmdb.popular, mk, page=random.randint(1, 4))))
+                        pages(tmdb.popular, mk, page=random.randint(1, 4))))
     # Cultes d'une décennie (sur le premier média).
     rangees.append(("annees90", "annees90", label(mkeys[0], "Cultes des années 90"),
-                    results(tmdb.discover, media=mkeys[0], sort_by="vote_average.desc",
-                            vote_count_gte=1200, year_gte=1990, year_lte=1999)))
+                    pages(tmdb.discover, media=mkeys[0], sort_by="vote_average.desc",
+                          vote_count_gte=1200, year_gte=1990, year_lte=1999)))
     rangees = [r for r in rangees if r[0] in actives]
     rangees.sort(key=lambda r: ordre.get(r[0], 99))  # tri stable : l'ordre d'origine reste
 
-    taches = [(sorte, cle, titre, POOL.submit(appel)) for sorte, cle, titre, appel in rangees]
-    if reprendre:
-        taches.append(("reprendre", "reprendre", "Reprendre", None))
-        taches.sort(key=lambda t: ordre.get(t[0], 99))
-    erreur = None
-    for sorte, cle, titre, tache in taches:  # repris DANS L'ORDRE (dédoublonnage)
-        if tache is None:
-            blocs.append({"cle": "reprendre", "titre": "Reprendre",
-                          "local": True, "items": reprendre})
-            continue
+    erreur, recus = None, {}
+    taches = {r[1]: POOL.submit(r[3]) for r in rangees}
+    # Une rangée presque vidée par ce qu'on cache se complète avec la page suivante.
+    for sorte, cle, _, appel in rangees:
         try:
-            add(cle, titre, tache.result())
+            recus[cle] = gardes(sorte, taches[cle].result())
         except TMDBError as exc:  # une rangée en échec n'empêche pas les autres
             erreur = erreur or exc
+            continue
+        if caches and len(recus[cle]) < COURTE:
+            taches[cle] = POOL.submit(appel, 1)
+        else:
+            del taches[cle]
+    ordre_final = [(r[0], r[1], r[2]) for r in rangees]
+    ordre_final += [(k, k, nom) for k, (nom, items) in locales.items() if items and k in actives]
+    ordre_final.sort(key=lambda r: ordre.get(r[0], 99))
+    for sorte, cle, titre in ordre_final:  # repris DANS L'ORDRE (dédoublonnage)
+        if sorte in locales:
+            blocs.append({"cle": cle, "titre": titre, "local": True, "items": locales[sorte][1]})
+            continue
+        if cle not in recus:
+            continue
+        if cle in taches:
+            try:
+                recus[cle] += gardes(sorte, taches[cle].result())
+            except TMDBError:
+                pass
+        add(cle, titre, recus[cle])
     if not blocs and erreur:
         return jsonify(error=str(erreur)), 502
     # Statut/progression locale : une seule annotation pour toutes les rangées.
@@ -196,7 +241,8 @@ def _bases_perso(media="all", limit=4):
     n'importe quels titres de la bibliothèque. L'ordre aléatoire fait varier
     les rangées « Parce que tu as aimé … » d'un rafraîchissement à l'autre.
     """
-    cond, params = ["tmdb_id IS NOT NULL", "compte_id = ?"], [auth.compte_courant_id()]
+    cond = ["tmdb_id IS NOT NULL", "compte_id = ?", "rangement IS NOT 'abandon'"]
+    params = [auth.compte_courant_id()]
     if media in ("movie", "tv"):
         cond.append("type = ?")
         params.append("film" if media == "movie" else "serie")
@@ -267,18 +313,33 @@ def discover():
         year_gte=request.args.get("depuis", type=int) or None,
         runtime_lte=(request.args.get("duree_max", type=int) or None) if media == "movie" else None,
     )
+    # Déjà vus ou déjà chez moi (préférence « masquer ») : retirés, et la page se
+    # complète avec les suivantes. ``masquer=rien`` les montre pour cette fois.
+    cid = auth.compte_courant_id()
+    caches = propositions.a_cacher(cid, request.args.get("masquer") or prefs_mod.lire(cid)["masquer"])
     if sort_by == sorts["recent"] and not filtres["year"]:
         # « Plus récents » : déjà sortis. TMDB mettait en tête des titres
         # annoncés pour dans plusieurs années (les sorties à venir sont dans Futur).
         filtres["jusqu_a"] = date.today().isoformat()
+    resultats, nb_caches = [], 0
     try:
-        if request.args.get("mes") == "1":
-            data = _discover_mes_plateformes(tmdb, filtres)
-        else:
-            data = tmdb.discover(provider=request.args.get("plateforme") or None, **filtres)
+        for _ in range(PAGES_COMPLETEES):
+            if request.args.get("mes") == "1":
+                data = _discover_mes_plateformes(tmdb, filtres)
+            else:
+                data = tmdb.discover(provider=request.args.get("plateforme") or None, **filtres)
+            recus = data.get("results", [])
+            gardes = propositions.garder(recus, caches)
+            resultats += gardes
+            nb_caches += len(recus) - len(gardes)
+            if len(resultats) >= PAR_PAGE - 4 or filtres["page"] >= data.get("total_pages", 1):
+                break
+            filtres["page"] += 1
     except TMDBError as exc:
-        return jsonify(error=str(exc)), 502
-    data["results"] = annotate_library(data.get("results", []))
+        if not resultats:
+            return jsonify(error=str(exc)), 502
+        filtres["page"] -= 1       # la page en échec sera redemandée par « Voir plus »
+    data.update(results=annotate_library(resultats), page=filtres["page"], caches=nb_caches)
     return jsonify(data)
 
 
@@ -391,12 +452,18 @@ def roulette():
         rows.sort(key=lambda r: rang[r["id"]])
         return jsonify(results=annotate_cards(rows))
     media = "tv" if request.args.get("type") == "serie" else "movie"
+    cid = auth.compte_courant_id()
+    caches = propositions.a_cacher(cid, prefs_mod.lire(cid)["masquer"])
+    tmdb, items = get_tmdb(), []
     try:
-        data = get_tmdb().discover(media=media, page=random.randint(1, 30),
-                                   sort_by="popularity.desc")
+        for page in random.sample(range(1, 31), 3):
+            items += propositions.garder(
+                tmdb.discover(media=media, page=page, sort_by="popularity.desc").get("results"), caches)
+            if len(items) >= count:
+                break
     except TMDBError as exc:
-        return jsonify(error=str(exc)), 502
-    items = data.get("results", [])
+        if not items:
+            return jsonify(error=str(exc)), 502
     random.shuffle(items)
     return jsonify(results=annotate_library(items[:count]))
 
@@ -414,6 +481,7 @@ def similar():
         items = get_tmdb().recommendations(media, int(tmdb_id))
     except (TMDBError, ValueError):
         return jsonify(results=[])
+    items = propositions.garder(items, propositions.ecartes(auth.compte_courant_id()))
     return jsonify(results=annotate_library(items[:15]))
 
 
@@ -499,14 +567,23 @@ def _poser_alertes(items):
 @bp.get("/upcoming")
 @auth.login_required
 def upcoming():
-    """Films à venir, triés par date, sans ceux déjà sortis (agenda « Futur »).
+    """Films à venir, triés par date, sans ceux déjà sortis (agenda « Futur »),
+    avec ceux des personnes que je suis (``avec`` : leurs noms).
 
     Sans ``page`` : toutes les sorties. Avec ``page`` : 20 par page (connecteur
     MCP), avec ``total_pages``."""
+    tmdb = get_tmdb()
     try:
-        items = _sorties(get_tmdb())
+        items = _sorties(tmdb)
     except TMDBError as exc:
         return jsonify(error=str(exc)), 502
+    par_id = {it["tmdb_id"]: it for it in items}
+    for film in personnes.films_a_venir(auth.compte_courant_id(), tmdb, POOL):
+        if film["tmdb_id"] in par_id:           # la date de sortie en France est gardée
+            par_id[film["tmdb_id"]]["avec"] = film["avec"]
+        else:
+            items.append(film)
+    items.sort(key=lambda x: x["date_sortie"])
     page = request.args.get("page", type=int)
     total = max(1, (len(items) + PAR_PAGE - 1) // PAR_PAGE)
     if page:

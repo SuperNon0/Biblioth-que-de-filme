@@ -239,9 +239,9 @@ def create_app():
 
 def _register_blueprints(app):
     from routes import (accounts_routes, alerts, discover, library, lists, pages,
-                        people, prefs, settings, stats, titles)
-    for module in (pages, accounts_routes, library, titles, discover, lists, alerts,
-                   people, stats, settings, prefs):
+                        people, prefs, propositions, settings, stats, titles)
+    for module in (pages, accounts_routes, library, titles, discover, propositions, lists,
+                   alerts, people, stats, settings, prefs):
         app.register_blueprint(module.bp)
 
 

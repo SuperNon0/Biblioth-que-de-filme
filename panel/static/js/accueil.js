@@ -14,6 +14,7 @@ const Accueil = {
   media: (() => { try { return localStorage.getItem("ct-acc-media") || "all"; } catch (_) { return "all"; } })(),
   blocs: null,        // rangées reçues (titres du registre)
   reprendre: [],      // séries en cours, la plus récemment regardée d'abord
+  cote: [],           // séries de côté : « À reprendre un jour »
   _etat: new Map(),   // lid → empreinte de progression (repère un épisode vu)
   _quand: 0,          // heure des suggestions affichées
   _suite: null,       // suggestions plus fraîches, pour le prochain passage
@@ -21,9 +22,9 @@ const Accueil = {
   _perime: false,
 };
 const PERIME_ACCUEIL = 30 * 60 * 1000;   // suggestions renouvelées après 30 min
-const empreinte = (t) => [t.statut, t.vus_ep, t.next_saison, t.next_numero, t.nb_vues].join("|");
+const empreinte = (t) => [t.statut, t.rangement, t.vus_ep, t.next_saison, t.next_numero, t.nb_vues].join("|");
 const cleAccueil = (m) => `sug:${m}`;
-const reprendreActif = () => !(PREFS.rangees || []).some((r) => r.id === "reprendre" && !r.on);
+const rangeeActive = (id) => !(PREFS.rangees || []).some((r) => r.id === id && !r.on);
 
 function majSegMedia() {
   $$("#acc-media [data-media]").forEach((b) => {
@@ -41,27 +42,38 @@ function squeletteAccueil() {
 /* Range la réponse du serveur : chaque titre passe par le registre. */
 function recevoirAccueil(blocs) {
   Accueil.blocs = blocs.map((b) => ({ cle: b.cle, titre: b.titre, items: (b.items || []).map(retenir) }));
-  const rep = Accueil.blocs.find((b) => b.cle === "reprendre");
-  Accueil.reprendre = rep ? rep.items.filter((t) => t.lid) : [];
+  const recu = (cle) => (Accueil.blocs.find((b) => b.cle === cle)?.items || []).filter((t) => t.lid);
+  Accueil.reprendre = recu("reprendre");
+  Accueil.cote = recu("cote");
   Accueil._etat.clear();
   Accueil.reprendre.forEach((t) => Accueil._etat.set(t.lid, empreinte(t)));
 }
 
+/* « Reprendre » et « À reprendre un jour » changent sans nouvelle demande : la
+   rangée prend sa place quand sa première série arrive. */
+function poserSeries() {
+  if (!Accueil.blocs) return;
+  const poser = (cle, titre, items, place) => {
+    const bloc = Accueil.blocs.find((b) => b.cle === cle);
+    if (bloc) bloc.items = items;
+    else if (items.length && rangeeActive(cle)) Accueil.blocs.splice(place, 0, { cle, titre, items });
+  };
+  poser("reprendre", "Reprendre", Accueil.reprendre, 0);
+  poser("cote", "À reprendre un jour", Accueil.cote, Accueil.blocs.findIndex((b) => b.cle === "reprendre") + 1);
+}
+
 /* Les séries en cours, lues à part : la réponse n'attend pas les suggestions. */
 async function chargerReprendre(n) {
-  if (!reprendreActif()) return;
-  let recu;
-  try { recu = (await api("/api/suggestions?bloc=reprendre")).reprendre || []; }
+  if (!rangeeActive("reprendre") && !rangeeActive("cote")) return;
+  let d;
+  try { d = await api("/api/suggestions?bloc=reprendre"); }
   catch (_) { return; }                          // les suggestions l'apporteront
   if (n !== Accueil._req) return;
-  Accueil.reprendre = recu.map(retenir).filter((t) => t.lid);
+  const lire = (cle) => rangeeActive(cle) ? (d[cle] || []).map(retenir).filter((t) => t.lid) : [];
+  Accueil.reprendre = lire("reprendre");
+  Accueil.cote = lire("cote");
   Accueil.reprendre.forEach((t) => Accueil._etat.set(t.lid, empreinte(t)));
-  if (Accueil.blocs) {
-    const bloc = Accueil.blocs.find((b) => b.cle === "reprendre");
-    if (bloc) bloc.items = Accueil.reprendre;
-    else if (Accueil.reprendre.length) Accueil.blocs.unshift({ cle: "reprendre", titre: "Reprendre", items: Accueil.reprendre });
-    rendreAccueil();
-  } else rendreHeroReprendre();
+  if (Accueil.blocs) { poserSeries(); rendreAccueil(); } else rendreHeroReprendre();
 }
 
 /* L'accueil est en cours de lecture : ne pas changer les rangées sous le doigt. */
@@ -116,12 +128,15 @@ function htmlBlocReprendre() {
   return htmlRangee(carte ? "Tes autres séries en cours" : "Reprendre", items,
     { cle: "reprendre", lien: lienTout("#bibliotheque/en_cours") });
 }
+const htmlBlocCote = () => !Accueil.cote.length ? ""
+  : htmlRangee("À reprendre un jour", Accueil.cote, { cle: "cote", lien: lienTout("#bibliotheque/cote") });
 
 function rendreAccueil() {
   if (!Accueil.blocs) return;
   rendreHeroReprendre();
   const h = Accueil.blocs.map((b) => {
     if (b.cle === "reprendre") return `<div data-cle="bloc-reprendre" data-bloc="reprendre">${htmlBlocReprendre()}</div>`;
+    if (b.cle === "cote") return `<div data-cle="bloc-cote" data-bloc="cote">${htmlBlocCote()}</div>`;
     return htmlRangee(b.titre, b.items, {
       cle: b.cle, cloche: b.cle === "bientot", lien: b.cle === "bientot" ? lienTout("#futur", "Agenda") : "",
     });
@@ -172,22 +187,29 @@ function rendreHeroReprendre() {
   majHtml(box, t ? htmlReprendre(t) : "");
 }
 
-/* Une série regardée remonte en tête ; terminée ou retirée, elle sort. */
+/* Une série regardée remonte en tête ; terminée ou retirée, elle sort. Mise de
+   côté, elle change de rangée ; abandonnée, elle n'est plus dans aucune. */
 function majReprendre(d) {
   const t = TITRES.get("l" + d.lid);
-  const liste = Accueil.reprendre;
-  const i = liste.findIndex((x) => x.lid === d.lid || x === t);
   const encours = !!t && !d.retire && !!t.lid && t.statut === "en_cours";
   const emp = t ? empreinte(t) : "";
-  if (!encours) {
-    if (i < 0) return;
-    liste.splice(i, 1);
-  } else if (i < 0) liste.unshift(t);
-  else if (Accueil._etat.get(d.lid) !== emp) { liste.splice(i, 1); liste.unshift(t); }
+  const range = (liste, dedans) => {
+    const i = liste.findIndex((x) => x.lid === d.lid || x === t);
+    if (dedans && i >= 0 && Accueil._etat.get(d.lid) === emp) return;
+    if (i >= 0) liste.splice(i, 1);
+    if (dedans) liste.unshift(t);
+  };
+  range(Accueil.reprendre, encours && !t.rangement && rangeeActive("reprendre"));
+  range(Accueil.cote, encours && t.rangement === "cote" && rangeeActive("cote"));
   if (t) Accueil._etat.set(d.lid, emp);
+  poserSeries();
   rendreHeroReprendre();
-  const bloc = $('#acc-rangees [data-bloc="reprendre"]');
-  if (bloc) { majHtml(bloc, htmlBlocReprendre()); majToutesFleches(bloc); }
+  const attendus = Accueil.blocs.filter((b) => b.cle === "reprendre" || b.cle === "cote");
+  if (attendus.some((b) => !$(`#acc-rangees [data-bloc="${b.cle}"]`))) { rendreAccueil(); return; }
+  for (const [cle, html] of [["reprendre", htmlBlocReprendre], ["cote", htmlBlocCote]]) {
+    const bloc = $(`#acc-rangees [data-bloc="${cle}"]`);
+    if (bloc) { majHtml(bloc, html()); majToutesFleches(bloc); }
+  }
 }
 
 $("#acc-reprendre")?.addEventListener("click", async (e) => {
@@ -240,7 +262,7 @@ document.addEventListener("ct:titre", (e) => {
 document.addEventListener("ct:biblio", () => { if (Accueil.blocs && Nav.page === "accueil") rendreAccueil(); });
 document.addEventListener("ct:prefs", (e) => {
   const d = e.detail || {};
-  if ("rangees" in d) {          // les rangées viennent du serveur : à recharger
+  if ("rangees" in d || "masquer" in d) {     // les rangées viennent du serveur : à recharger
     Accueil._perime = true;
     if (Nav.page === "accueil") chargerAccueil({ forcer: true });
   } else if ("reprendre" in d && Accueil.blocs) rendreAccueil();

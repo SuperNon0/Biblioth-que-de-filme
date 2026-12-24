@@ -49,10 +49,13 @@ async function attendreEpisodes(lid) {
    affiches, la fiche et les pages se mettent à jour sans autre lecture. */
 const ajouterTitre = (t, statut) => api("/api/library?etat=fiche",
   { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut } });
-async function finirAction(t, r, message) {
+/* « avant » : le statut d'une série avant un épisode vu, pour savoir si elle
+   vient de se terminer (series.js : « Et maintenant ? »). */
+async function finirAction(t, r, message, { avant = null } = {}) {
   if (r.id) t.lid = r.id;
-  toast(message, { annuler: r.annuler, titre: t });
+  const dit = toast(message, { annuler: r.annuler, titre: t });
   await actualiserTitre(t, { etat: r.etat });
+  if (avant) proposerSuite(t, avant, { dit, message, jeton: r.annuler });
   return true;
 }
 
@@ -88,10 +91,11 @@ const Actions = {
   /* Épisode suivant d'une série (1er visionnage ou revisionnage). */
   async suivant(t) {
     if (!t.lid || !t.next_saison) return false;
-    const code = codeEp(t.next_saison, t.next_numero);
+    const code = codeEp(t.next_saison, t.next_numero), avant = t.statut;
     const r = await api(`/api/title/${t.lid}/episode/${t.next_saison}/${t.next_numero}/toggle?etat=fiche`,
       { method: "POST", body: { action: t.revoit ? "revu" : "seen" } });
-    return finirAction(t, r, `${code} vu`);
+    const reste = !r.etat || !r.etat.titre || r.etat.titre.next_saison;
+    return finirAction(t, r, reste ? `${code} vu` : `${code} vu. Tout est vu 🎉`, { avant });
   },
 
   async favori(t) {
@@ -131,6 +135,56 @@ const Actions = {
   fiche: (t) => ouvrirFiche(t),
 };
 
+/* « Pas intéressé » : le titre n'est plus proposé (accueil, Découvrir, au hasard,
+   Swipe). La liste se retrouve dans Paramètres → Page d'accueil. */
+const corpsEcarte = (t) => ({ tmdb_id: t.tmdb_id, type: t.type, titre: t.titre, affiche: t.affiche });
+async function reproposer(t) {
+  await api("/api/ecartes/remettre", { method: "POST", body: corpsEcarte(t) });
+  noterEcarte(t, false);
+}
+async function pasInteresse(t) {
+  await api("/api/ecartes", { method: "POST", body: { ...corpsEcarte(t), raison: "non" } });
+  noterEcarte(t, true);
+  toast(`« ${t.titre} » ne te sera plus proposé`, { annuler: () => reproposer(t) });
+}
+async function ouvrirEcartes() {
+  const f = feuille({ titre: "Pas intéressé", html: squeletteLignes(3) });
+  let titres = [];
+  const rendre = () => majHtml(f.corps, titres.length
+    ? `<p class="muted petit plu-t">Ces titres ne te sont plus proposés.</p>
+      ${titres.map((t, i) => `<div class="preset" data-cle="${cleEcarte(t)}"><div class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy">` : ""}</div>
+        <div class="tx"><b>${esc(t.titre || "Sans titre")}</b><span>${libType(t)}</span></div>
+        <button type="button" class="btn sm" data-remettre="${i}">Remettre</button></div>`).join("")}`
+    : videHtml("eyeoff", "Aucun titre écarté", "« Pas intéressé », dans le menu d'une affiche, range le titre ici : il n'est plus proposé."));
+  try { ({ titres } = await api("/api/ecartes")); if (!f.ferme) rendre(); }
+  catch (e) { if (!f.ferme) f.corps.innerHTML = erreurHtml(e); return; }
+  f.el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-remettre]");
+    if (!b) return;
+    const t = titres[Number(b.dataset.remettre)];
+    occupe(b, async () => {
+      try {
+        await reproposer(TITRES.get(cleDe({ ...t, lid: null })) || retenir(t));
+        titres = titres.filter((x) => x !== t);
+        rendre();
+      } catch (err) { toastErr(err); }
+    });
+  });
+}
+
+/* Les actions qui dépendent du titre, sous celles de tous les jours : plusieurs
+   épisodes d'un coup, ranger une série, ne plus proposer un titre. */
+function actionsEnPlus(t) {
+  const l = [];
+  if (t.type === "serie" && t.lid && t.next_saison) l.push({ ic: "checks", txt: "J'en ai vu plusieurs…", f: () => ouvrirPlusieurs(t) });
+  for (const [etat, icone, txt] of choixRangement(t)) l.push({ ic: icone, txt, f: () => rangerSerie(t, etat).catch(toastErr) });
+  if (!t.lid && t.tmdb_id) {
+    l.push(estEcarte(t) ? { ic: "undo", txt: "Me le proposer à nouveau", f: () => reproposer(t).then(() => toast("Il te sera à nouveau proposé")).catch(toastErr) }
+      : { ic: "eyeoff", txt: "Pas intéressé", f: () => pasInteresse(t).catch(toastErr) });
+  }
+  return l;
+}
+
 /* Lance une action depuis un bouton (Q4 : grisé + roue jusqu'à la réponse). */
 async function agir(t, nom, btn) {
   try { return await occupe(btn, () => Actions[nom](t)); }
@@ -147,7 +201,7 @@ const extrasDe = (t, el) => el ? EXTRAS_MENU.flatMap((fn) => { try { return fn(t
 function ligneEtat(t) {
   if (!t.lid) return "Pas encore dans ta bibliothèque";
   if (t.type === "serie" && t.total_ep && t.statut !== "vu") {
-    return `En cours · <b class="p">${t.vus_ep} / ${pluriel(t.total_ep, "épisode")}</b>`;
+    return `${majuscule(etiquetteStatut(t) || "en cours")} · <b class="p">${t.vus_ep} / ${pluriel(t.total_ep, "épisode")}</b>`;
   }
   if (t.statut === "vu") {
     const fois = t.type === "film" && t.nb_vues > 1 ? ` · ×${t.nb_vues}` : "";
@@ -165,6 +219,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
   const f = feuille({ classe: "menu-q" });
   menuOuvert = f;
   let plats = null;   // null : en cours de chargement
+  let lignes = [];    // actions sous les tuiles, dans l'ordre où elles sont dessinées
   const ctrl = new AbortController();
 
   const rendre = () => {
@@ -192,6 +247,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
         ${plats.length > vis.length ? `<span class="plus">+${plats.length - vis.length}</span>` : ""}</div>`;
     } else if (t.tmdb_id) ou = `<div class="q-ou"><span class="lbl-mono">Où regarder</span><span class="plus">Pas encore en streaming en France</span></div>`;
 
+    lignes = [...extras, ...actionsEnPlus(t)];
     majHtml(f.corps, `<div class="qh">
         <div class="aff">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</div>
         <div class="tx"><span class="ttl">${esc(t.titre)}</span><span>${esc(meta)}</span><span>${ligneEtat(t)}</span></div>
@@ -204,7 +260,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
         <button type="button" class="qt" data-q="fiche">${ic("info")}Fiche</button>
       </div>
       ${ou}
-      ${extras.map((x, i) => `<button type="button" class="q-ext${x.dn ? " dn" : ""}" data-qx="${i}">${ic(x.ic)}${esc(x.txt)}</button>`).join("")}
+      ${lignes.map((x, i) => `<button type="button" class="q-ext${x.dn ? " dn" : ""}" data-qx="${i}">${ic(x.ic)}${esc(x.txt)}</button>`).join("")}
       ${t.lid ? `<button type="button" class="q-retirer" data-q="retirer">${ic("trash")}Retirer de ma bibliothèque</button>` : ""}`);
     f.el.setAttribute("aria-label", t.titre);
   };
@@ -231,7 +287,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
 
   f.el.addEventListener("click", async (e) => {
     const x = e.target.closest("[data-qx]");
-    if (x) { await f.fermer(); extras[Number(x.dataset.qx)].f(); return; }
+    if (x) { const l = lignes[Number(x.dataset.qx)]; await f.fermer(); l.f(); return; }
     const b = e.target.closest("[data-q]");
     if (!b) return;
     const nom = b.dataset.q;
@@ -245,7 +301,6 @@ function ouvrirMenu(t, { depuis = null } = {}) {
     if (nom === "suivant") {
       // On reste ouvert sur l'épisode d'après, pour enchaîner.
       if (t.next_saison) { rendre(); vibrer(); return; }
-      toast("Tout est vu 🎉");
     }
     f.fermer();
   });
@@ -260,7 +315,7 @@ function fermerPop() { if (popOuverte) popOuverte.fermer(); }
 
 function ouvrirPop(t, { x, y, ancre = null, depuis = null } = {}) {
   fermerPop();
-  const extras = extrasDe(t, depuis || ancre);
+  const extras = [...actionsEnPlus(t), ...extrasDe(t, depuis || ancre)];
   const el = document.createElement("div");
   el.className = "pop";
   el.setAttribute("role", "menu");

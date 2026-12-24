@@ -17,19 +17,22 @@ sans compilation).
 ## Fonctionnalités
 
 - **Bibliothèque** : films et séries, statuts (Vu / À voir plus tard / En cours),
-  progression des séries (« où j'en suis : S x E y »), tri par date, genre,
-  année, note, alphabétique.
+  progression des séries (« où j'en suis : S x E y »), filtres par plateforme,
+  durée, années, note et genre, tri ; séries mises de côté ou abandonnées.
 - **Fiches** : durée, résumé, bande-annonce, casting, et **« Où regarder »**
   (Abonnement / Achat / Location) ; tes plateformes (**Paramètres → Mes
   plateformes**) ressortent. Films : visionnages multiples. Séries : saisons
-  dépliables, épisodes, marquage par épisode / saison / série.
+  dépliables, épisodes, marquage par épisode / saison / série, ou « j'en ai vu
+  5 hier soir » ; une idée de série à la fin de la dernière.
 - **Interface** : charte commune **Encre** de la Passerelle (couleur et thème
   choisis une fois pour tous les sites), barre d'onglets sur téléphone, menu de
-  gauche et recherche partout (**Ctrl K**) sur ordinateur, menu rapide sur
+  gauche sur ordinateur, « Chercher un titre », menu rapide sur
   chaque affiche, **« Annuler »** pendant 5 s, bulles **« ? »**.
 - **Suggestions** (accueil) : carte **« Reprendre »**, rangées Tendances, Au
   cinéma, Populaires, « Parce que tu as aimé », sagas, « Bientôt au cinéma ».
-- **Découvrir**, **Futur** (agenda des sorties + alertes), **Listes** (dont
+- **Swipe** : un titre à la fois, d'un geste (à voir, passer, fiche, déjà vu).
+- **Découvrir** (« Pas intéressé », titres déjà vus cachés), **Futur** (agenda
+  des sorties, alertes, films des acteurs et réalisateurs suivis), **Listes** (dont
   listes « dans l'ordre »), **Profil** (temps total, statistiques, journal).
 - **Plusieurs personnes** : chacune entre par Authentik et a sa bibliothèque,
   ses listes, ses épisodes vus, ses alertes. Un admin peut « voir en tant que »

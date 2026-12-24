@@ -39,7 +39,7 @@ import db
 LIMITE_DEFAUT = 50
 CASTING_MAX = 8
 CHAMPS_TITRE = ("id", "tmdb_id", "type", "titre", "annee", "statut", "favori",
-                "genres", "nb_saisons", "nb_vues", "date_ajout")
+                "genres", "nb_saisons", "nb_vues", "date_ajout", "rangement")
 
 # Outil générique appel_api : la garde porte sur la route RÉELLEMENT visée
 # (endpoint Flask, après décodage du chemin) et non sur le texte du chemin —
@@ -207,8 +207,10 @@ def modifier_titre(args):
     body = _sans_vide({"statut": args.get("statut")})
     if "favori" in args:
         body["favori"] = bool(args["favori"])
+    if args.get("rangement"):
+        body["rangement"] = args["rangement"]
     if not body:
-        raise OutilErreur("Rien à modifier : précise statut et/ou favori.")
+        raise OutilErreur("Rien à modifier : précise statut, favori et/ou rangement.")
     return _ok("PATCH", f"/api/library/{int(args['titre_id'])}", body=body)
 
 
@@ -229,8 +231,10 @@ def enregistrer_visionnage(args):
 
 def marquer_episodes(args):
     titre_id, portee = int(args["titre_id"]), args.get("portee", "episode")
-    body = {"action": args.get("action", "seen")}
-    if portee == "serie":
+    body = _sans_vide({"action": args.get("action", "seen"), "date": args.get("date")})
+    if portee == "suite":
+        path, body["nombre"] = f"/api/title/{titre_id}/suite", args.get("nombre") or 1
+    elif portee == "serie":
         path = f"/api/title/{titre_id}/mark"
     elif portee == "saison":
         if args.get("saison") is None:
@@ -242,7 +246,7 @@ def marquer_episodes(args):
         path = (f"/api/title/{titre_id}/episode/{int(args['saison'])}/"
                 f"{int(args['numero'])}/toggle")
     else:
-        raise OutilErreur("portee : episode, saison ou serie.")
+        raise OutilErreur("portee : episode, suite, saison ou serie.")
     return _ok("POST", path, body=body)
 
 
@@ -394,8 +398,11 @@ TOOLS = {
         _schema({"tmdb_id": _INT, "type": _TYPE, "statut": _STATUT,
                  "titre": {"type": "string"}, "annee": _INT}, ["type"]), ajouter_titre),
     "modifier_titre": (
-        "Change le statut (à voir / en cours / vu) et/ou le favori d'un titre.",
-        _schema({"titre_id": _INT, "statut": _STATUT, "favori": {"type": "boolean"}},
+        "Change le statut (à voir / en cours / vu), le favori et/ou le rangement d'un titre.",
+        _schema({"titre_id": _INT, "statut": _STATUT, "favori": {"type": "boolean"},
+                 "rangement": {"type": "string", "enum": ["cote", "abandon", "actif"],
+                               "description": "Série en cours : cote = à reprendre un jour, abandon = "
+                                              "abandonnée, actif = de retour dans « Reprendre »."}},
                 ["titre_id"]), modifier_titre),
     "supprimer_titre": (
         "Supprime un titre et son historique. SÉCURITÉ : n'agit QUE si confirm "
@@ -407,10 +414,15 @@ TOOLS = {
                  "description": "AAAA-MM-JJ (optionnel)."}}, ["titre_id"]),
         enregistrer_visionnage),
     "marquer_episodes": (
-        "Marque des épisodes d'une série : un épisode (saison + numero), une "
-        "saison entière, ou la série entière.",
+        "Marque des épisodes d'une série : un épisode (saison + numero), les "
+        "prochains (suite + nombre, « j'en ai vu 5 hier soir »), une saison "
+        "entière, ou la série entière.",
         _schema({"titre_id": _INT,
-                 "portee": {"type": "string", "enum": ["episode", "saison", "serie"]},
+                 "portee": {"type": "string", "enum": ["episode", "suite", "saison", "serie"]},
+                 "nombre": {"type": "integer", "minimum": 1,
+                            "description": "Avec portee = suite : combien d'épisodes."},
+                 "date": {"type": "string", "description": "Quand ils ont été vus, AAAA-MM-JJ "
+                                                           "(aujourd'hui par défaut)."},
                  "saison": _INT, "numero": _INT,
                  "action": {"type": "string", "enum": ["seen", "revu", "remove", "unmark"],
                             "description": "seen = vu (×1), revu = +1 visionnage, "

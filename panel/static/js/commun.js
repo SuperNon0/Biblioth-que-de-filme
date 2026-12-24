@@ -250,6 +250,13 @@ const BULLES = Encre.bulles;
 const ouvrirBulle = Encre.ouvrirBulle;
 const fermerBulle = Encre.fermerBulle;
 
+/* Défait une action : l'état retrouvé du titre est redessiné partout. */
+async function defaire(jeton, t = null, lid = t && t.lid) {
+  const r = await api(`/api/undo${lid ? "?etat=fiche" : ""}`, { method: "POST",
+    body: { jeton, ...(lid ? { titre_id: lid } : {}) } });
+  if (r.etat) await actualiserTitre(t, { etat: r.etat });
+}
+
 /* toast(texte, {annuler, titre, apres}) : annuler peut être un jeton du serveur
    ou une fonction. Avec « titre » (l'objet du registre), l'annulation rapporte
    l'état retrouvé de ce titre et le redessine partout, sans autre lecture.
@@ -258,11 +265,7 @@ function toast(message, opts = {}) {
   const { annuler: jeton = null, titre: t = null } = opts;
   if (jeton && typeof jeton !== "function") {
     const lid = opts.lid || (t && t.lid);      // lid : titre qui vient d'être retiré
-    opts = { ...opts, annuler: async () => {
-      const r = await api(`/api/undo${lid ? "?etat=fiche" : ""}`, { method: "POST",
-        body: { jeton, ...(lid ? { titre_id: lid } : {}) } });
-      if (r.etat) await actualiserTitre(t, { etat: r.etat });
-    } };
+    opts = { ...opts, annuler: () => defaire(jeton, t, lid) };
   }
   return Encre.toast(message, opts);
 }
@@ -270,9 +273,10 @@ function toast(message, opts = {}) {
 /* ---------------------------------------------------- préférences d'affichage */
 /* Couleur et thème : Apparence commune (tous les sites). Ici, seulement ce qui
    est propre à Ciné : taille des affiches, titres sous les affiches, vue de la
-   bibliothèque, carte « Reprendre », rangées de l'accueil. */
+   bibliothèque, carte « Reprendre », rangées de l'accueil, ce qui n'est plus
+   proposé (masquer) et le sens de Swipe (le côté de « J'aime »). */
 const PREFS = Object.assign({ affiche: "m", legendes: true,
-  vue_biblio: "grille", reprendre: "carte", rangees: [] }, CT.prefs || {});
+  vue_biblio: "grille", reprendre: "carte", rangees: [], masquer: "tout", swipe_sens: "gauche" }, CT.prefs || {});
 
 function appliquerPrefs() {
   const h = document.documentElement;

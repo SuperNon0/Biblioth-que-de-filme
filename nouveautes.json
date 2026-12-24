@@ -1,5 +1,21 @@
 [
   {
+    "version": "31.3.0",
+    "date": "2026-12-24",
+    "titre": "Swipe et tes choix",
+    "points": [
+      "Swipe : un titre à la fois, en plein écran. De droite à gauche, il va dans « À voir plus tard » ; de gauche à droite, tu passes ; de bas en haut, toute la fiche. Toucher l'affiche : « Déjà vu », ou les épisodes à cocher pour une série.",
+      "Bibliothèque : un vrai bouton « Filtres » (plateforme, durée, années, note, genre), et les puces se combinent : « Films » et « À voir » ensemble. Le dernier réglage est gardé.",
+      "Une série où rien n'a bougé depuis deux mois passe dans « À reprendre un jour ». Tu peux aussi la mettre de côté ou l'abandonner toi-même ; ce que tu as vu reste compté.",
+      "« J'en ai vu plusieurs… » : combien et quand (ce soir, hier soir, un autre jour), et la suite se coche en une fois.",
+      "Dernier épisode vu : trois séries qui ressemblent, d'abord celles de ta liste « À voir ».",
+      "« Pas intéressé » dans le menu d'une affiche, et l'Accueil comme Découvrir ne proposent plus ce que tu as déjà. Réglable dans Paramètres → Page d'accueil.",
+      "Suivre un acteur ou un réalisateur : ses prochains films arrivent dans Futur → « Suivis », avec un message le jour de la sortie si tu veux.",
+      "Sur téléphone : glisser un épisode vers la droite le marque vu, vers la gauche ouvre son menu.",
+      "Sur téléphone, la Bibliothèque et Découvrir montrent bien plus d'affiches : deux lignes de boutons au lieu de six, qui se replient quand on descend."
+    ]
+  },
+  {
     "version": "31.2.0",
     "date": "2026-12-24",
     "titre": "Ciné plus rapide",

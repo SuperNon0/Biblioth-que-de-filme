@@ -19,7 +19,7 @@ function normFiche(d) {
     lid: t.id, tmdb_id: t.tmdb_id, type: t.type, titre: t.titre, annee: t.annee, date_sortie: t.date_sortie,
     duree: t.duree, resume: t.resume, genres: t.genres || [], note_tmdb: t.note_tmdb, fond: t.fond, affiche: t.affiche,
     bande_annonce: t.bande_annonce, plateformes: t.plateformes || [], casting: t.casting || [], equipe: t.equipe || [],
-    pays: t.pays, statut: t.statut, favori: !!t.favori, date_ajout: t.date_ajout, nb_saisons: t.nb_saisons,
+    pays: t.pays, statut: t.statut, rangement: t.rangement || null, favori: !!t.favori, date_ajout: t.date_ajout, nb_saisons: t.nb_saisons,
     manuel: !!t.ajout_manuel, visionnages: d.visionnages || [], saisons: d.saisons || [],
     prochain: d.prochain_episode || null, temps: d.temps || null, alerte: d.alerte || null,
     journal: d.journal || [], sync: !!d.sync_pending, enBiblio: true,
@@ -90,20 +90,20 @@ function friseTitre(journal) {
 /* ------------------------------------------------------ état d'un titre */
 /* Applique à un épisode, à l'écran, ce que le serveur va faire de son côté
    (mêmes règles que _apply_ep) ; renvoie false si rien ne change. */
-function marquerEp(e, action) {
+function marquerEp(e, action, jour = isoLocal()) {
   if (action === "seen" ? e.vu : action !== "revu" && !e.vu) return false;
   const n = e.nb_vues || 0;
   const fois = { seen: Math.max(1, n), revu: e.vu ? n + 1 : 1, remove: n - 1, unmark: 0 }[action];
   e.vu = fois > 0;
   e.nb_vues = Math.max(0, fois);
   if (!e.vu) e.derniere_vue = null;
-  else if (action !== "remove") e.derniere_vue = isoLocal();
+  else if (action !== "remove") e.derniere_vue = jour;
   return true;
 }
 /* Pose sur la fiche l'état joint à la réponse d'une action (etat_titre). */
 function poserEtatFiche(F, etat) {
   const x = etat.titre;
-  Object.assign(F, { lid: x.id, statut: x.statut, favori: !!x.favori, date_ajout: x.date_ajout });
+  Object.assign(F, { lid: x.id, statut: x.statut, rangement: x.rangement || null, favori: !!x.favori, date_ajout: x.date_ajout });
   if (etat.episodes) {
     const vus = new Map(etat.episodes.map(([s, n, fois, quand]) => [`${s}-${n}`, { fois, quand }]));
     for (const e of F.saisons.flatMap((s) => s.episodes || [])) {
@@ -139,7 +139,9 @@ document.addEventListener("ct:titre", (e) => {
 });
 
 /* ------------------------------------------------------------ la fiche */
-function ouvrirFiche(source, { onglet = null } = {}) {
+/* dejaVu : ouverte depuis Swipe pour dire ce qui a déjà été vu ; les marquages
+   n'ont alors pas de date (on ne sait plus quand) et le journal n'en parle pas. */
+function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
   const t = source && TITRES.get(cleDe(source)) === source ? source : retenir(source || {});
   const el = document.createElement("div");
   el.className = "fiche";
@@ -152,7 +154,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
      file / attente : marquages envoyés l'un après l'autre ; tour : nombre de
      marquages, pour écarter une lecture partie avant le dernier. */
   const V = { F: null, onglet, saisons: new Map(), deplies: new Set(), resume: false, extras: {}, charges: false,
-    ctrl: new AbortController(), ferme: false, rendue: false, file: Promise.resolve(), attente: 0, tour: 0 };
+    ctrl: new AbortController(), ferme: false, rendue: false, file: Promise.resolve(), attente: 0, tour: 0, avant: null, passe };
   const avant = document.activeElement;
   document.body.append(el);
   const retirer = () => {
@@ -266,7 +268,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
   /* Le titre du registre (affiches de la page dessous) reprend l'état de la fiche. */
   function synchroniserCarte(F) {
     if (!F.enBiblio) return;
-    Object.assign(t, { lid: F.lid, statut: F.statut, favori: F.favori, alerte: !!F.alerte });
+    Object.assign(t, { lid: F.lid, statut: F.statut, rangement: F.rangement, favori: F.favori, alerte: !!F.alerte });
     if (F.P) {
       const n = F.P.next;
       Object.assign(t, { total_ep: F.P.total, vus_ep: F.P.vus, revoit: F.P.revoit,
@@ -319,23 +321,28 @@ function ouvrirFiche(source, { onglet = null } = {}) {
   /* Fin d'une action : message avec « Annuler », puis l'état donné par le
      serveur, sans rien relire. Tant que d'autres marquages attendent leur
      tour, on laisse l'écran tel quel : la dernière réponse fera foi. */
-  async function finir(r, message) {
-    toast(message, { annuler: r.annuler, titre: t });
+  async function finir(r, message, { suite = false } = {}) {
+    const dit = toast(message, { annuler: r.annuler, titre: t });
     if (V.attente) return;
+    const avant = V.avant || t.statut;       // le statut d'avant ces marquages
+    V.avant = null;
     await actualiserTitre(t, { etat: r.etat, par: V });
     if (V.ferme) return;
     if (!r.etat || !r.etat.titre || !V.F.enBiblio || V.F.sync) { await recharger(); return; }
     poserEtatFiche(V.F, r.etat);
     rendre();
+    if (suite && !passe) proposerSuite(t, avant, { dit, message, jeton: r.annuler });      // dernier épisode vu : une idée pour la suite
   }
 
   /* Marque des épisodes : ils changent à l'écran tout de suite, la demande part
      derrière. choix(F) : les épisodes visés ; message(n) : le texte final. */
-  async function marquer(action, choix, chemin, corps, message) {
+  async function marquer(action, choix, chemin, corps, message, options = {}) {
     const lid = await assurerSerie();
     const F = V.F;
-    const touches = choix(F).filter((e) => marquerEp(e, action)).length;
+    const touches = choix(F).filter((e) => marquerEp(e, action, passe ? null : undefined)).length;
     if (!touches && !F.sync) { toast("Rien à changer"); return; }
+    if (passe) corps = { ...corps, sans_date: true };
+    V.avant = V.avant || F.statut;
     F.P = progressionFiche(F);
     rendre();
     V.tour++;
@@ -346,11 +353,12 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     try { r = await envoi; }
     catch (e) {
       toastErr(e);
+      V.avant = null;
       if (!--V.attente && !V.ferme) await recharger();   // l'écran revient à ce que le serveur connaît
       return;
     }
     V.attente--;
-    await finir(r, message(r.touches ?? touches));
+    await finir(r, message(r.touches ?? touches), options);
   }
 
   const tousEps = (F) => F.saisons.flatMap((s) => s.episodes || []);
@@ -360,7 +368,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
 
   const MSG_EP = { seen: "vu", revu: "revu", remove: "un visionnage retiré", unmark: "décoché" };
   const actionEpisode = (s, n, action) => marquer(action, (F) => [trouverEp(F, s, n)].filter(Boolean),
-    `episode/${s}/${n}/toggle`, { action }, () => `${codeEp(s, n)} ${MSG_EP[action]}`);
+    `episode/${s}/${n}/toggle`, { action }, () => `${codeEp(s, n)} ${MSG_EP[action]}`, { suite: action === "seen" });
 
   const actionSaison = (s, action) => marquer(action,
     (F) => marquables(tousEps(F).filter((e) => e.saison === s), action), `season/${s}/mark`, { action },
@@ -388,7 +396,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     const ok = await confirmer(detail, { titre: `Marquer jusqu'à ${codeEp(s, n)} ?`, ok: eps.length ? `Marquer ${pluriel(eps.length, "épisode")}` : "Marquer" });
     if (!ok) return;
     await marquer("seen", (G) => tousEps(G).filter(jusqua(s, n)), "mark-upto", { saison: s, numero: n },
-      (nbEp) => pluriel(nbEp, "épisode marqué vu", "épisodes marqués vus"));
+      (nbEp) => pluriel(nbEp, "épisode marqué vu", "épisodes marqués vus"), { suite: true });
   }
 
   function menuEpisode(e, btn) {
@@ -459,6 +467,9 @@ function ouvrirFiche(source, { onglet = null } = {}) {
       occupe(sa, () => actionSaison(Number(sa.closest(".saison").dataset.s), sa.dataset.saisonAct).catch(toastErr));
       return;
     }
+    if (e.target.closest("[data-plusieurs]")) { ouvrirPlusieurs(t); return; }
+    const rg = e.target.closest("[data-ranger]");
+    if (rg) { occupe(rg, () => rangerSerie(t, rg.dataset.ranger).catch(toastErr)); return; }
     const se = e.target.closest("[data-serie-act]");
     if (se) {
       const a = se.dataset.serieAct;
@@ -472,10 +483,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
       const ck = e.target.closest("[data-ck]");
       const plus = e.target.closest("[data-ep-menu]");
       if (ck) {
-        const ep = trouverEp(F, s, n) || {};
-        const marque = () => actionEpisode(s, n, ep.vu ? "remove" : "seen").catch(toastErr);
-        // Série pas encore ajoutée : l'ajout prend un instant, la case attend.
-        if (F.enBiblio) marque(); else occupe(ck, marque);
+        cocherEpisode(s, n, ck);
       } else if (plus) menuEpisode(epEl, plus);
       else if (e.target.closest(".nm")) {
         const k = `${s}-${n}`;
@@ -496,6 +504,18 @@ function ouvrirFiche(source, { onglet = null } = {}) {
         form.reset();
       } catch (err) { toastErr(err); }
     });
+  });
+  /* La case d'un épisode : vu, ou un visionnage de moins s'il l'est déjà. */
+  function cocherEpisode(s, n, ck) {
+    const ep = trouverEp(V.F, s, n) || {};
+    const marque = () => actionEpisode(s, n, ep.vu ? "remove" : "seen").catch(toastErr);
+    // Série pas encore ajoutée : l'ajout prend un instant, la case attend.
+    if (V.F.enBiblio) marque(); else occupe(ck, marque);
+  }
+  // Glisser un épisode : à droite, sa case ; à gauche, son menu.
+  glisserEpisodes(el, {
+    cocher: (ep) => cocherEpisode(+ep.dataset.s, +ep.dataset.n, $("[data-ck]", ep)),
+    menu: (ep) => menuEpisode(ep, $("[data-ep-menu]", ep) || ep),
   });
   // Appui long sur un épisode : « Marquer jusqu'ici » (S2).
   appuiLong(el, ".ep[data-s]:not(.futur)", (ep) => {
@@ -560,9 +580,12 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     const items = [["liste", "listplus", "Ajouter à une liste…"]];
     if (F.bande_annonce) items.push(["ba", "play", "Voir la bande-annonce"]);
     if (F.tmdb_id) items.push(["tmdb", "external", "Ouvrir sur TMDB"]);
+    const enPlus = F.sync ? [] : actionsEnPlus(t);
+    enPlus.forEach((x, i) => items.push([`x${i}`, x.ic, x.txt]));
     if (F.lid) items.push(["retirer", "trash", "Retirer de ma bibliothèque", true]);
     const lancer = async (a) => {
-      if (a === "liste") choisirListes(t);
+      if (a[0] === "x") enPlus[Number(a.slice(1))].f();
+      else if (a === "liste") choisirListes(t);
       else if (a === "ba") window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(F.bande_annonce)}`, "_blank", "noopener");
       else if (a === "tmdb") window.open(`https://www.themoviedb.org/${F.type === "serie" ? "tv" : "movie"}/${F.tmdb_id}`, "_blank", "noopener");
       else if (a === "retirer") {
@@ -671,7 +694,8 @@ function htmlHero(F) {
   let prog = "";
   if (F.P && F.P.total) {
     const pct = Math.round(F.P.vus / F.P.total * 100);
-    prog = `<div class="fi-prog"><span class="pg${pct >= 100 ? " ok" : ""}"><i style="width:${pct}%"></i></span><span>${F.P.vus} / ${pluriel(F.P.total, "épisode")}</span></div>`;
+    prog = `<div class="fi-prog"><span class="pg${pct >= 100 ? " ok" : ""}"><i style="width:${pct}%"></i></span><span>${F.P.vus} / ${pluriel(F.P.total, "épisode")}</span></div>
+      ${F.rangement ? `<div class="fi-prog"><span class="etq-s">${ic(F.rangement === "abandon" ? "x" : "pause", "s16")}${F.rangement === "abandon" ? "Abandonnée" : "De côté"}</span></div>` : ""}`;
   } else if (F.enBiblio && F.statut) {
     const lib = { vu: F.type === "serie" ? "Série vue" : (F.visionnages.length > 1 ? `Vu ×${F.visionnages.length}` : "Vu"),
       a_voir: "À voir plus tard", en_cours: "En cours" }[F.statut];
@@ -840,7 +864,15 @@ function htmlEpisodes(F, t, V) {
     const p = F.prochain;
     h += `<div class="annonce">${ic("cal")}<span>Prochain épisode : <b>${codeEp(p.saison, p.numero)}</b>${p.nom ? ` « ${esc(p.nom)} »` : ""} le ${esc(fmtJour(p.date_diff).toLowerCase())} · <span class="decompte">${dans(joursJusqua(p.date_diff))}</span></span></div>`;
   }
-  if (!F.enBiblio) h += `<div class="annonce">${ic("info")}<span>Coche un épisode : la série s'ajoute à ta bibliothèque et ta progression est suivie.</span></div>`;
+  if (V.passe) h += `<div class="annonce">${ic("checks")}<span>Coche ce que tu as <b>déjà vu</b>. Appui long sur un épisode : tout cocher jusque-là.</span></div>`;
+  else if (!F.enBiblio) h += `<div class="annonce">${ic("info")}<span>Coche un épisode : la série s'ajoute à ta bibliothèque et ta progression est suivie.</span></div>`;
+  if (F.enBiblio && F.rangement && !F.sync) {
+    h += `<div class="annonce">${ic(F.rangement === "abandon" ? "x" : "pause")}<span>${F.rangement === "abandon" ? "Tu as <b>abandonné</b> cette série." : "Cette série est <b>de côté</b>, dans « À reprendre un jour »."}</span>
+      <button type="button" class="btn sm" data-ranger="actif">Reprendre</button></div>`;
+  }
+  if (F.enBiblio && F.P && F.P.next && !V.passe && !F.sync) {
+    h += `<div class="serie-act haut"><button type="button" class="btn sm" data-plusieurs>${ic("checks", "s16")}J'en ai vu plusieurs…</button></div>`;
+  }
   if (F.sync) h += `<div class="annonce">${ic("spin", "tourne")}<span>Chargement des épisodes…</span></div>`;
   if (!(F.saisons || []).length) return h + (F.sync ? "" : videHtml("tv", "Épisodes indisponibles", "TMDB ne liste pas encore d'épisode pour cette série."));
   for (const s of F.saisons) h += htmlSaison(s, F, t, V);
@@ -951,8 +983,26 @@ function ouvrirPersonne(id) {
     setTimeout(() => el.remove(), 210);
     if (avant && avant.focus && document.contains(avant)) avant.focus({ preventScroll: true });
   }, { el });
+  let p = null;
+  /* Suivre : ses prochains films arrivent dans Futur ; la cloche prévient le jour
+     de leur sortie (BotPanel, donc pour un admin). */
+  const htmlSuivre = () => `<button type="button" class="btn sm ${p.suivie ? "okb" : "pri"}" data-suivre aria-pressed="${p.suivie ? "true" : "false"}">${ic(p.suivie ? "check" : "plus", "s18")}${p.suivie ? "Suivi" : "Suivre"}</button>
+    ${p.suivie && SUPER_ADMIN ? `<button type="button" class="btn sm" data-prevenir aria-pressed="${p.notifier ? "true" : "false"}">${ic(p.notifier ? "bellon" : "bell", "s18")}${p.notifier ? "Prévenu à chaque sortie" : "Me prévenir à la sortie"}</button>` : ""}`;
+  const suivre = async (suivie, notifier) => {
+    const r = await api(`/api/person/${id}/suivre`, suivie ? { method: "POST", body: { notifier } } : { method: "DELETE" });
+    const etait = p.suivie;
+    Object.assign(p, { suivie, notifier: suivie && notifier });
+    if (!ferme) majHtml($(".perso-act", el), htmlSuivre());
+    signaler("suivis", { id });
+    if (!suivie) toast(`Tu ne suis plus ${p.nom}`, { annuler: () => suivre(true, notifier) });
+    else if (!etait) toast(r.a_venir ? `Tu suis ${p.nom} : ${pluriel(r.a_venir, "film à venir", "films à venir")} dans Futur` : `Tu suis ${p.nom} : ses prochains films arriveront dans Futur`);
+    else toast(notifier ? "Tu seras prévenu le jour de la sortie de ses films" : "Tu ne seras plus prévenu de ses sorties");
+  };
   el.addEventListener("click", (e) => {
-    if (e.target.closest("[data-fermer]")) Couches.fermer(couche);
+    const bs = e.target.closest("[data-suivre], [data-prevenir]");
+    if (bs && p) {
+      occupe(bs, () => (bs.hasAttribute("data-suivre") ? suivre(!p.suivie, !!p.notifier) : suivre(true, !p.notifier)).catch(toastErr));
+    } else if (e.target.closest("[data-fermer]")) Couches.fermer(couche);
     else if (e.target.closest("[data-lire]")) {
       const r = $(".resume", el);
       r.classList.toggle("plie");
@@ -963,7 +1013,7 @@ function ouvrirPersonne(id) {
   setTimeout(() => el.focus({ preventScroll: true }), 40);
   (async () => {
     try {
-      const p = await api(`/api/person/${id}`, { signal: ctrl.signal });
+      p = await api(`/api/person/${id}`, { signal: ctrl.signal });
       if (ferme) return;
       el.setAttribute("aria-label", p.nom);
       const infos = [p.metier, p.naissance ? `Né(e) le ${fmtDate(p.naissance, { annee: true })}` : "", p.lieu].filter(Boolean);
@@ -971,8 +1021,10 @@ function ouvrirPersonne(id) {
         <div class="fi-corps perso-c">
           <div class="perso-h"><div class="ph">${p.photo ? `<img src="${posterSrc(p.photo)}" alt="">` : ""}</div>
             <div class="tx"><div class="fi-kick">${esc(p.metier || "Personne")}</div><h1 class="fi-t">${esc(p.nom)}</h1></div></div>
+          <div class="serie-act perso-act">${htmlSuivre()}</div>
           ${infos.length ? `<div class="tags">${infos.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>` : ""}
           ${p.bio ? `<p class="resume plie" style="margin-top:14px">${esc(p.bio)}</p><button type="button" class="lire" data-lire>Lire la suite</button>` : ""}
+          ${(p.a_venir || []).length ? `<h3 class="fi-h3">À venir</h3><div class="grille">${htmlCartes(p.a_venir, { cloche: true })}</div>` : ""}
           <h3 class="fi-h3">Filmographie<span class="muted petit">${pluriel((p.films || []).length, "titre")}</span></h3>
           <div class="grille">${htmlCartes(p.films || [])}</div>
         </div>`;

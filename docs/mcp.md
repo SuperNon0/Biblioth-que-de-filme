@@ -47,9 +47,9 @@ journal d'audit (acteur « mcp »).
 | `decouvrir` | lire | Explorer TMDB |
 | `sorties_a_venir` | lire | Voir les sorties à venir |
 | `ajouter_titre` | modifier | Ajouter un titre |
-| `modifier_titre` | modifier | Changer le statut ou le favori d'un titre |
+| `modifier_titre` | modifier | Changer le statut, le favori ou le rangement d'un titre (série de côté, abandonnée) |
 | `enregistrer_visionnage` | modifier | Enregistrer un visionnage |
-| `marquer_episodes` | modifier | Marquer des épisodes vus |
+| `marquer_episodes` | modifier | Marquer des épisodes vus : un, les prochains (`suite` + `nombre`), une saison, la série ; `date` facultative |
 | `creer_alerte` | modifier | Créer une alerte de sortie |
 | `creer_liste` | modifier | Créer une liste |
 | `ajouter_a_liste` | modifier | Ajouter un titre à une liste |
