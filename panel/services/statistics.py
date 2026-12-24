@@ -35,6 +35,13 @@ def _minutes_episodes(compte_id):
                for r in rows)
 
 
+def _nombre(n, singulier, pluriel):
+    """« 1 jour », « 1,5 jour », « 8,7 jours » : virgule, et pluriel à partir de 2."""
+    n = round(n, 1)
+    txt = str(int(n)) if n == int(n) else str(n).replace(".", ",")
+    return f"{txt} {pluriel if n >= 2 else singulier}"
+
+
 def duree_lisible(minutes):
     """Convertit des minutes en libellé précis « H h MM » + conversion mois/années."""
     minutes = int(round(minutes))
@@ -47,13 +54,13 @@ def duree_lisible(minutes):
         texte = f"{m} min"
     jours = minutes / 1440
     if jours >= 365:
-        conv = f"{jours / 365:.1f} an(s)"
+        conv = _nombre(jours / 365, "an", "ans")
     elif jours >= 30:
-        conv = f"{jours / 30:.1f} mois"
+        conv = _nombre(jours / 30, "mois", "mois")
     elif jours >= 1:
-        conv = f"{jours:.1f} jour(s)"
+        conv = _nombre(jours, "jour", "jours")
     else:
-        conv = f"{minutes} min"
+        conv = texte
     return {"minutes": minutes, "heures": round(minutes / 60, 1),
             "texte": texte, "converti": conv}
 

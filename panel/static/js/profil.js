@@ -36,7 +36,7 @@ function htmlStats(s) {
     <div class="tuile big"><div class="k">${ic("clock", "s16")}Temps total
         <button type="button" class="q" data-q="temps" aria-label="Comment c'est calculé">?</button></div>
       <div class="v">${esc(T.texte || "0 min")}</div>
-      <div class="s">soit ${esc(T.converti || "0 min")}</div>
+      ${T.converti && T.converti !== T.texte ? `<div class="s">soit ${esc(T.converti)}</div>` : ""}
       ${totalMin ? `<div class="split" role="img" aria-label="Films ${esc(R.films_texte)}, séries ${esc(R.series_texte)}">
           <i class="f" style="flex:${R.films_min || 0}"></i><i class="s" style="flex:${R.series_min || 0}"></i></div>
         <div class="leg"><span><i class="f"></i>Films · ${esc(R.films_texte)}</span><span><i class="s"></i>Séries · ${esc(R.series_texte)}</span></div>` : ""}
@@ -168,7 +168,7 @@ function rendreJournal() {
     if (g.jour !== jour) { jour = g.jour; html += `<div class="d">${esc(jourJournal(jour))}</div>`; }
     const ids = g.events.map((e) => e.id);
     const dbl = g.events.filter((e) => doublons.has(e.id));
-    html += `<div class="e${dbl.length ? " anomalie" : ""}" data-titre="${g.titre_id}" data-type="${esc(g.media)}" data-ids="${ids.join(",")}" role="button" tabindex="0">
+    html += `<div class="e${dbl.length ? " anomalie" : ""}" data-cle="j${ids[0]}" data-titre="${g.titre_id}" data-type="${esc(g.media)}" data-ids="${ids.join(",")}" role="button" tabindex="0">
       <div class="mini">${g.affiche ? `<img src="${posterSrc(g.affiche)}" alt="" loading="lazy">` : ""}</div>
       <div class="tx"><b>${esc(g.titre)}</b><span>${esc(libelleSeance(g))}</span>
         ${dbl.length ? `<div class="alerte-j">${ic("alert", "s16")}${dbl.length > 1 ? `${dbl.length} lignes notées deux fois` : "Noté deux fois"}
@@ -177,13 +177,13 @@ function rendreJournal() {
       <button type="button" class="ib" data-pro-menu aria-label="Actions">${ic("dots", "s18")}</button>
     </div>`;
   }
-  box.innerHTML = html;
+  majHtml(box, html);
   $("#pro-journal-plus").hidden = !Profil.suite;
 }
 
 async function chargerJournal({ plus = false } = {}) {
-  const avant = plus && Profil.events.length ? Profil.events[Profil.events.length - 1].cree : null;
-  const d = await api(`/api/journal?limite=150${avant ? `&avant=${avant}` : ""}`);
+  const der = plus && Profil.events[Profil.events.length - 1];
+  const d = await api(`/api/journal?limite=150${der ? `&avant=${der.cree}&avant_id=${der.id}` : ""}`);
   Profil.events = plus ? Profil.events.concat(d.events || []) : (d.events || []);
   Profil.suite = !!d.suite;
   rendreJournal();
@@ -201,7 +201,7 @@ async function chargerProfil() {
     const premier = !Profil.stats;
     Profil.stats = stats;
     Profil._perime = false;
-    $("#pro-stats").innerHTML = htmlStats(stats);
+    majHtml($("#pro-stats"), htmlStats(stats));
     if (premier) animerEntree($("#pro-stats .tuiles"));
   } catch (e) {
     if (my !== Profil._req) return;
@@ -216,13 +216,14 @@ async function retirerDuJournal(ids, { confirmerAvant = true } = {}) {
       ok: "Retirer", danger: true, detail: "Seul le journal change : le titre, ses épisodes vus et le temps total restent les mêmes." });
     if (!ok) return;
   }
-  let n = 0;
-  for (const id of ids) {
-    try { await api(`/api/journal/${id}`, { method: "DELETE" }); n++; } catch (_) { /* déjà retirée */ }
-  }
-  Profil.events = Profil.events.filter((e) => !ids.includes(e.id));
-  rendreJournal();
-  toast(n > 1 ? `${n} lignes retirées du journal` : "Ligne retirée du journal");
+  try {
+    const r = await api("/api/journal/retirer", { method: "POST", body: { ids } });
+    const avant = Profil.events;
+    Profil.events = avant.filter((e) => !ids.includes(e.id));
+    rendreJournal();
+    toast(r.touches > 1 ? `${r.touches} lignes retirées du journal` : "Ligne retirée du journal",
+      { annuler: r.annuler, apres: () => { Profil.events = avant; rendreJournal(); } });
+  } catch (e) { toastErr(e); }
 }
 
 $("#pro-journal")?.addEventListener("click", (e) => {

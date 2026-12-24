@@ -87,6 +87,57 @@ function friseTitre(journal) {
   return lignes.slice(0, 8);
 }
 
+/* ------------------------------------------------------ état d'un titre */
+/* Applique à un épisode, à l'écran, ce que le serveur va faire de son côté
+   (mêmes règles que _apply_ep) ; renvoie false si rien ne change. */
+function marquerEp(e, action) {
+  if (action === "seen" ? e.vu : action !== "revu" && !e.vu) return false;
+  const n = e.nb_vues || 0;
+  const fois = { seen: Math.max(1, n), revu: e.vu ? n + 1 : 1, remove: n - 1, unmark: 0 }[action];
+  e.vu = fois > 0;
+  e.nb_vues = Math.max(0, fois);
+  if (!e.vu) e.derniere_vue = null;
+  else if (action !== "remove") e.derniere_vue = isoLocal();
+  return true;
+}
+/* Pose sur la fiche l'état joint à la réponse d'une action (etat_titre). */
+function poserEtatFiche(F, etat) {
+  const x = etat.titre;
+  Object.assign(F, { lid: x.id, statut: x.statut, favori: !!x.favori, date_ajout: x.date_ajout });
+  if (etat.episodes) {
+    const vus = new Map(etat.episodes.map(([s, n, fois, quand]) => [`${s}-${n}`, { fois, quand }]));
+    for (const e of F.saisons.flatMap((s) => s.episodes || [])) {
+      const v = vus.get(`${e.saison}-${e.numero}`);
+      Object.assign(e, { vu: !!v, nb_vues: v ? v.fois : 0, derniere_vue: v ? v.quand : null });
+    }
+    F.temps = etat.temps || null;
+  }
+  if (etat.visionnages) F.visionnages = etat.visionnages;
+  if (etat.journal) F.journal = etat.journal;
+  F.P = progressionFiche(F);
+}
+/* Le fond de la fiche est flouté : la petite image suffit, bien plus légère. */
+const fondLeger = (u) => String(u || "").replace("/t/p/w780/", "/t/p/w300/");
+const styleFond = (F) => F.fond || F.affiche ? ` style="background-image:url('${cssUrl(fondLeger(F.fond || F.affiche))}')"` : "";
+
+/* Les dernières fiches ouvertes : elles se rouvrent tout de suite, puis se
+   rafraîchissent derrière. */
+const FICHES = new Map();
+function garderFiche(t, V) {
+  const k = cleDe(t);
+  FICHES.delete(k);
+  FICHES.set(k, { F: V.F, extras: V.extras });
+  if (FICHES.size > 20) FICHES.delete(FICHES.keys().next().value);
+}
+document.addEventListener("ct:titre", (e) => {
+  const d = e.detail || {};
+  if (!d.titre) { FICHES.clear(); return; }     // marquage en lot, réparation
+  if (d.par) return;                            // la fiche elle-même : déjà à jour
+  const k = cleDe(d.titre), f = FICHES.get(k);
+  if (f && f.F.enBiblio && d.etat && d.etat.titre && (d.etat.episodes || d.etat.visionnages)) poserEtatFiche(f.F, d.etat);
+  else FICHES.delete(k);
+});
+
 /* ------------------------------------------------------------ la fiche */
 function ouvrirFiche(source, { onglet = null } = {}) {
   const t = source && TITRES.get(cleDe(source)) === source ? source : retenir(source || {});
@@ -96,27 +147,25 @@ function ouvrirFiche(source, { onglet = null } = {}) {
   el.setAttribute("aria-modal", "true");
   el.setAttribute("aria-label", t.titre || "Fiche");
   el.tabIndex = -1;
-  const V = { F: null, onglet, extras: {}, charges: new Set(), ctrl: new AbortController(), ferme: false };
+  /* État de la fenêtre, gardé d'un rendu à l'autre : onglet, saisons ouvertes,
+     épisodes et résumé dépliés, rangées similaires et saga.
+     file / attente : marquages envoyés l'un après l'autre ; tour : nombre de
+     marquages, pour écarter une lecture partie avant le dernier. */
+  const V = { F: null, onglet, saisons: new Map(), deplies: new Set(), resume: false, extras: {}, charges: false,
+    ctrl: new AbortController(), ferme: false, rendue: false, file: Promise.resolve(), attente: 0, tour: 0 };
   const avant = document.activeElement;
   document.body.append(el);
   const retirer = () => {
     if (V.ferme) return;
     V.ferme = true;
     V.ctrl.abort();
+    document.removeEventListener("ct:titre", suivre);
     el.classList.add("sort");
     setTimeout(() => el.remove(), 210);
     if (avant && avant.focus && document.contains(avant)) avant.focus({ preventScroll: true });
   };
   const couche = Couches.ouvrir(retirer, { el });
   const fermer = () => Couches.fermer(couche);
-
-  /* Squelette tout de suite, avec ce qu'on sait déjà (affiche, titre). */
-  el.innerHTML = `${htmlBarreHaut(t)}
-    <div class="fi-hero"><div class="fond"${t.fond || t.affiche ? ` style="background-image:url('${cssUrl(t.fond || t.affiche)}')"` : ""}></div>
-      <div class="fi-head"><div class="aff">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</div>
-        <div class="tx"><div class="fi-kick">${esc(libType(t))}${t.annee ? " · " + t.annee : ""}</div><h1 class="fi-t">${esc(t.titre || "")}</h1>
-          <div class="sk ln" style="width:140px;margin-top:12px"></div></div></div></div>
-    <div class="fi-corps">${squeletteLignes(4)}</div>`;
   setTimeout(() => el.focus({ preventScroll: true }), 40);
 
   const charger = async () => {
@@ -126,23 +175,29 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     return d;
   };
 
-  /* Données fraîches puis rendu, en gardant onglet, saisons ouvertes et défilement. */
-  async function recharger({ garder = true } = {}) {
+  /* Données fraîches puis rendu : l'écran garde onglet, saisons et défilement. */
+  async function recharger() {
+    const tour = V.tour;
+    let F;
     try {
-      V.F = await charger();
+      F = await charger();
     } catch (e) {
       if (e.name === "AbortError" || V.ferme) return;
       if (t.lid && /introuvable/i.test(e.message)) {     // retiré ailleurs : aperçu TMDB
         Object.assign(t, ETAT_LOCAL);
-        if (t.tmdb_id) return recharger({ garder });
+        if (t.tmdb_id) return recharger();
       }
       if (!V.F) { $(".fi-corps", el).innerHTML = erreurHtml(e); return; }
       toastErr(e);
       return;
     }
-    if (V.ferme) return;
-    rendre({ garder });
-    if (V.F.sync) suivreSynchro();
+    if (V.ferme || tour !== V.tour) return;       // un marquage est parti depuis : sa réponse fera foi
+    // Épisodes de l'aperçu déjà chargés : gardés si la série n'est toujours pas ajoutée.
+    if (!F.enBiblio && V.F && !V.F.enBiblio) F.saisons.forEach((s) => { s.episodes = (V.F.saisons.find((x) => x.numero === s.numero) || {}).episodes || null; });
+    V.F = F;
+    rendre();
+    majCartes(t);
+    if (F.sync) suivreSynchro();
   }
 
   /* Série en cours de remplissage : on rafraîchit les saisons (≤ 1 min). */
@@ -151,83 +206,96 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     if (essais++ >= 40) return;
     setTimeout(async () => {
       if (V.ferme || !V.F || !V.F.lid) return;
+      const tour = V.tour;
       try {
         const d = normFiche(await api(`/api/title/${V.F.lid}`, { signal: V.ctrl.signal }));
         if (V.ferme) return;
-        V.F = d;
-        rendre({ garder: true });
+        if (tour === V.tour) { V.F = d; rendre(); }
         if (d.sync) suivreSynchro();
-        else actualiserTitre(t).catch(() => {});
+        else actualiserTitre(t, { par: V }).catch(() => {});
       } catch (_) { /* on réessaiera à la prochaine ouverture */ }
     }, 1500);
   }
+
+  /* Le titre a changé ailleurs (menu rapide, listes, « Annuler ») : la fiche suit. */
+  function suivre(e) {
+    const d = e.detail || {}, F = V.F;
+    if (d.par === V || !F || V.ferme) return;
+    if (!d.lot && !memeTitre(d, F)) return;
+    if (d.retire && !F.tmdb_id) return;           // ajout manuel retiré : plus rien à montrer
+    const etat = d.etat;
+    if (F.enBiblio && !F.sync && etat && etat.titre && (etat.episodes || etat.visionnages)) {
+      poserEtatFiche(F, etat);
+      F.alerte = t.alerte ? F.alerte || {} : null;
+      rendre();
+    } else recharger();
+  }
+  document.addEventListener("ct:titre", suivre);
 
   function ongletParDefaut(F) {
     if (V.onglet && (V.onglet !== "episodes" || F.type === "serie")) return V.onglet;
     return F.type === "serie" && F.enBiblio ? "episodes" : "infos";
   }
 
-  function rendre({ garder = false } = {}) {
+  function rendre() {
     const F = V.F;
-    const ouvertes = garder ? new Set($$(".saison.ouverte", el).map((s) => s.dataset.s)) : null;
-    const fermees = garder ? new Set($$(".saison:not(.ouverte)", el).map((s) => s.dataset.s)) : null;
-    const deplies = garder ? new Set($$(".ep.deplie", el).map((e) => `${e.dataset.s}-${e.dataset.n}`)) : null;
-    const focus = document.activeElement && el.contains(document.activeElement) ? cleFocus(document.activeElement) : null;
-    const y = el.scrollTop;
+    const avecFocus = el.contains(document.activeElement);
     V.onglet = ongletParDefaut(F);
+    // La saison à regarder s'ouvre d'office ; ensuite chacune reste comme on l'a laissée.
+    if (F.type === "serie") {
+      const cible = saisonCible(F);
+      for (const s of F.saisons) if (!V.saisons.has(s.numero)) V.saisons.set(s.numero, s.numero === cible);
+    }
     el.setAttribute("aria-label", F.titre);
     synchroniserCarte(F);
-    el.innerHTML = htmlBarreHaut(F) + htmlHero(F, t) + htmlOnglets(F, V.onglet)
+    majHtml(el, htmlBarreHaut(F) + htmlHero(F) + htmlOnglets(F, V.onglet)
       + `<div class="fi-corps">${ONGLETS.filter(([k]) => k !== "episodes" || F.type === "serie").map(([k]) =>
-        `<section class="fi-panneau${k === V.onglet ? " on" : ""}" data-p="${k}" role="tabpanel" aria-labelledby="fo-${k}">${htmlPanneau(k, F, t, { ouvertes, fermees })}</section>`).join("")}</div>`
-      + htmlActions(F, t);
-    if (deplies) deplies.forEach((k) => { const [s, n] = k.split("-"); $(`.ep[data-s="${s}"][data-n="${n}"]`, el)?.classList.add("deplie"); });
-    for (const [k, html] of Object.entries(V.extras)) { const box = $(`[data-extra="${k}"]`, el); if (box) box.innerHTML = html; }
-    el.scrollTop = garder ? y : 0;
+        `<section class="fi-panneau${k === V.onglet ? " on" : ""}" data-cle="${k}" data-p="${k}" role="tabpanel" aria-labelledby="fo-${k}">${htmlPanneau(k, F, t, V)}</section>`).join("")}</div>`
+      + htmlActions(F, t));
+    if (!V.rendue) { V.rendue = true; el.scrollTop = 0; }
+    // Le bouton qui avait le focus a disparu : la fiche le reprend.
+    if (avecFocus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
     majToutesFleches(el);
     plierResume();
-    if (focus) $(focus, el)?.focus({ preventScroll: true });
     if (V.onglet === "infos") chargerExtras();
+    if (V.onglet === "episodes") chargerSaisons();
     majDefile();
+    garderFiche(t, V);
   }
 
-  /* Les affiches de ce titre (page dessous) reprennent l'état de la fiche. */
+  /* Le titre du registre (affiches de la page dessous) reprend l'état de la fiche. */
   function synchroniserCarte(F) {
     if (!F.enBiblio) return;
-    t.lid = F.lid; t.statut = F.statut; t.favori = F.favori;
+    Object.assign(t, { lid: F.lid, statut: F.statut, favori: F.favori, alerte: !!F.alerte });
     if (F.P) {
       const n = F.P.next;
       Object.assign(t, { total_ep: F.P.total, vus_ep: F.P.vus, revoit: F.P.revoit,
         next_saison: n ? n.saison : null, next_numero: n ? n.numero : null, next_nom: n ? n.nom : null, next_duree: n ? n.duree : null });
     } else if (F.type === "film") t.nb_vues = F.visionnages.length;
-    majCartes(t);
   }
 
   /* Le résumé ne garde « Lire la suite » que s'il dépasse 3 lignes. */
   function plierResume() {
-    const r = $(".resume", el);
-    const b = $("[data-lire]", el);
-    if (!r || !b) return;
-    b.hidden = r.scrollHeight <= r.clientHeight + 2;
+    const r = $(".resume", el), b = $("[data-lire]", el);
+    if (r && b) b.hidden = !V.resume && r.scrollHeight <= r.clientHeight + 2;
   }
 
   /* Similaires et saga : chargés à la première visite de l'onglet Infos. */
-  async function chargerExtras() {
+  function chargerExtras() {
     const F = V.F;
-    if (!F.tmdb_id || V.charges.has("extras")) return;
-    V.charges.add("extras");
-    const poser = (cle, html) => {
-      V.extras[cle] = html;
+    if (!F.tmdb_id || V.charges) return;
+    V.charges = true;
+    const poser = (cle, titre, items) => {
+      if (!items || !items.length || V.ferme) return;
+      V.extras[cle] = { titre, items: items.map(retenir) };
       const box = $(`[data-extra="${cle}"]`, el);
-      if (box) { box.innerHTML = html; majToutesFleches(box); }
+      if (box) { majHtml(box, htmlExtra(V, cle)); majToutesFleches(box); }
     };
-    api(`/api/similar?tmdb_id=${F.tmdb_id}&type=${F.type}`, { signal: V.ctrl.signal }).then(({ results }) => {
-      if (results && results.length) poser("similaires", htmlRangee(`Parce que tu as aimé « ${F.titre} »`, results));
-    }).catch(() => {});
+    api(`/api/similar?tmdb_id=${F.tmdb_id}&type=${F.type}`, { signal: V.ctrl.signal })
+      .then(({ results }) => poser("similaires", "Titres similaires", results)).catch(() => {});
     if (F.type === "film") {
-      api(`/api/collection?tmdb_id=${F.tmdb_id}`, { signal: V.ctrl.signal }).then(({ results, nom }) => {
-        if (results && results.length) poser("saga", htmlRangee(nom ? `La saga « ${nom} »` : "Dans la même saga", results));
-      }).catch(() => {});
+      api(`/api/collection?tmdb_id=${F.tmdb_id}`, { signal: V.ctrl.signal })
+        .then(({ results, nom }) => poser("saga", nom ? `La saga « ${nom} »` : "Dans la même saga", results)).catch(() => {});
     }
   }
 
@@ -238,54 +306,77 @@ function ouvrirFiche(source, { onglet = null } = {}) {
   el.addEventListener("scroll", majDefile, { passive: true });
 
   /* ---------------------------------------------------------- actions */
-  const ctx = () => ({ t, F: V.F });
-
   async function assurerSerie() {
     if (V.F.lid) return V.F.lid;
     const lid = await assurerDansBiblio(t, "a_voir");
     toast("Série ajoutée à ta bibliothèque");
-    const d = normFiche(await attendreEpisodes(lid));
-    V.F = d;
+    try { V.F = normFiche(await attendreEpisodes(lid)); }
+    catch (e) { actualiserTitre(t).catch(() => {}); throw e; }     // ajoutée quand même : la fiche le montre
+    rendre();
     return lid;
   }
 
-  async function apresAction(r, message) {
-    toast(message, { annuler: r && r.annuler, apres: () => { recharger(); actualiserTitre(t).catch(() => {}); } });
-    await recharger();
-    actualiserTitre(t).catch(() => {});
+  /* Fin d'une action : message avec « Annuler », puis l'état donné par le
+     serveur, sans rien relire. Tant que d'autres marquages attendent leur
+     tour, on laisse l'écran tel quel : la dernière réponse fera foi. */
+  async function finir(r, message) {
+    toast(message, { annuler: r.annuler, titre: t });
+    if (V.attente) return;
+    await actualiserTitre(t, { etat: r.etat, par: V });
+    if (V.ferme) return;
+    if (!r.etat || !r.etat.titre || !V.F.enBiblio || V.F.sync) { await recharger(); return; }
+    poserEtatFiche(V.F, r.etat);
+    rendre();
   }
 
+  /* Marque des épisodes : ils changent à l'écran tout de suite, la demande part
+     derrière. choix(F) : les épisodes visés ; message(n) : le texte final. */
+  async function marquer(action, choix, chemin, corps, message) {
+    const lid = await assurerSerie();
+    const F = V.F;
+    const touches = choix(F).filter((e) => marquerEp(e, action)).length;
+    if (!touches && !F.sync) { toast("Rien à changer"); return; }
+    F.P = progressionFiche(F);
+    rendre();
+    V.tour++;
+    V.attente++;
+    const envoi = V.file.then(() => api(`/api/title/${lid}/${chemin}?etat=fiche`, { method: "POST", body: corps }));
+    V.file = envoi.catch(() => {});
+    let r;
+    try { r = await envoi; }
+    catch (e) {
+      toastErr(e);
+      if (!--V.attente && !V.ferme) await recharger();   // l'écran revient à ce que le serveur connaît
+      return;
+    }
+    V.attente--;
+    await finir(r, message(r.touches ?? touches));
+  }
+
+  const tousEps = (F) => F.saisons.flatMap((s) => s.episodes || []);
+  // « Vu » et « revu » ne touchent que les épisodes déjà diffusés, comme le serveur.
+  const marquables = (eps, action) => action === "seen" || action === "revu" ? eps.filter(estDiffuse) : eps;
+  const jusqua = (s, n) => (e) => estDiffuse(e) && !e.vu && (e.saison < s || (e.saison === s && e.numero <= n));
+
   const MSG_EP = { seen: "vu", revu: "revu", remove: "un visionnage retiré", unmark: "décoché" };
-  async function actionEpisode(s, n, action) {
-    const lid = await assurerSerie();
-    const r = await api(`/api/title/${lid}/episode/${s}/${n}/toggle`, { method: "POST", body: { action } });
-    await apresAction(r, `${codeEp(s, n)} ${MSG_EP[action]}`);
-  }
-  async function actionSaison(s, action) {
-    const lid = await assurerSerie();
-    const r = await api(`/api/title/${lid}/season/${s}/mark`, { method: "POST", body: { action } });
-    if (!r.touches) { toast("Rien à changer dans cette saison"); return; }
-    const m = { seen: `Saison ${s} marquée vue · ${pluriel(r.touches, "épisode")}`, revu: `Saison ${s} revue`,
-      unmark: `Saison ${s} décochée`, remove: `Un visionnage retiré de la saison ${s}` }[action];
-    await apresAction(r, m);
-  }
-  async function actionSerie(action) {
-    const lid = await assurerSerie();
-    const r = await api(`/api/title/${lid}/mark`, { method: "POST", body: { action } });
-    if (!r.touches) { toast("Rien à changer"); return; }
-    const m = { seen: `Toute la série marquée vue · ${pluriel(r.touches, "épisode")}`, revu: "Série revue en entier",
-      unmark: "Toute la série décochée", remove: "Un visionnage retiré de la série" }[action];
-    await apresAction(r, m);
-  }
+  const actionEpisode = (s, n, action) => marquer(action, (F) => [trouverEp(F, s, n)].filter(Boolean),
+    `episode/${s}/${n}/toggle`, { action }, () => `${codeEp(s, n)} ${MSG_EP[action]}`);
+
+  const actionSaison = (s, action) => marquer(action,
+    (F) => marquables(tousEps(F).filter((e) => e.saison === s), action), `season/${s}/mark`, { action },
+    (n) => ({ seen: `Saison ${s} marquée vue · ${pluriel(n, "épisode")}`, revu: `Saison ${s} revue`,
+      unmark: `Saison ${s} décochée`, remove: `Un visionnage retiré de la saison ${s}` }[action]));
+
+  const actionSerie = (action) => marquer(action, (F) => marquables(tousEps(F), action), "mark", { action },
+    (n) => ({ seen: `Toute la série marquée vue · ${pluriel(n, "épisode")}`, revu: "Série revue en entier",
+      unmark: "Toute la série décochée", remove: "Un visionnage retiré de la série" }[action]));
 
   /* S2 : « Marquer jusqu'à É8 » annonce le nombre d'épisodes et leur durée. */
   async function jusquIci(s, n) {
     const F = V.F;
-    let eps = [];
-    if (F.enBiblio) {
-      eps = F.saisons.flatMap((x) => x.episodes || [])
-        .filter((e) => estDiffuse(e) && !e.vu && (e.saison < s || (e.saison === s && e.numero <= n)));
-    } else {
+    let eps;
+    if (F.enBiblio) eps = tousEps(F).filter(jusqua(s, n));
+    else {
       const sa = F.saisons.find((x) => x.numero === s);
       eps = (sa && sa.episodes ? sa.episodes : []).filter((e) => estDiffuse(e) && e.numero <= n);
     }
@@ -296,9 +387,8 @@ function ouvrirFiche(source, { onglet = null } = {}) {
       : `Tous les épisodes déjà diffusés jusqu'à ${codeEp(s, n)}. La série est d'abord ajoutée à ta bibliothèque.`;
     const ok = await confirmer(detail, { titre: `Marquer jusqu'à ${codeEp(s, n)} ?`, ok: eps.length ? `Marquer ${pluriel(eps.length, "épisode")}` : "Marquer" });
     if (!ok) return;
-    const lid = await assurerSerie();
-    const r = await api(`/api/title/${lid}/mark-upto`, { method: "POST", body: { saison: s, numero: n } });
-    await apresAction(r, `${pluriel(r.touches, "épisode marqué vu", "épisodes marqués vus")}`);
+    await marquer("seen", (G) => tousEps(G).filter(jusqua(s, n)), "mark-upto", { saison: s, numero: n },
+      (nbEp) => pluriel(nbEp, "épisode marqué vu", "épisodes marqués vus"));
   }
 
   function menuEpisode(e, btn) {
@@ -311,11 +401,14 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     ];
     if (ep.vu && ep.nb_vues >= 1) items.push(["remove", "minus", ep.nb_vues > 1 ? "Retirer un visionnage" : "Marquer non vu"]);
     if (ep.nb_vues > 1) items.push(["unmark", "x", "Décocher complètement"]);
-    const lancer = (a) => occupe(null, async () => {
-      try { if (a === "upto") await jusquIci(s, n); else await actionEpisode(s, n, a); }
-      catch (err) { toastErr(err); }
-    });
+    const lancer = (a) => (a === "upto" ? jusquIci(s, n) : actionEpisode(s, n, a)).catch(toastErr);
     menuAdapte(items, btn, lancer, `${codeEp(s, n)}${ep.nom ? " · " + ep.nom : ""}`);
+  }
+
+  async function noterFilm(corps, message) {
+    const lid = V.F.lid || await assurerDansBiblio(t, "a_voir");
+    const r = await api(`/api/title/${lid}/watch?etat=fiche`, { method: "POST", body: corps });
+    await finir(r, message);
   }
 
   async function actionPrincipale(nom, btn) {
@@ -325,18 +418,10 @@ function ouvrirFiche(source, { onglet = null } = {}) {
         if (nom === "suivant") {
           const n = F.P && F.P.next;
           if (n) await actionEpisode(n.saison, n.numero, F.P.revoit ? "revu" : "seen");
-        } else if (nom === "revoirFilm" || nom === "vuFilm") {
-          const lid = F.lid || await assurerDansBiblio(t, "a_voir");
-          const r = await api(`/api/title/${lid}/watch`, { method: "POST", body: {} });
-          await apresAction(r, nom === "revoirFilm" ? `Revisionnage enregistré · ×${F.visionnages.length + 1}` : "Marqué vu");
-        } else if (nom === "serieVue") {
-          await actionSerie("seen");
-        } else if (["aVoir", "vu", "alerte", "favori"].includes(nom)) {
-          if (await Actions[nom](t)) await recharger();
-        } else if (nom === "liste") {
-          await choisirListes(t);
-          recharger();
-        }
+        } else if (nom === "revoirFilm") await noterFilm({}, `Revisionnage enregistré · ×${F.visionnages.length + 1}`);
+        else if (nom === "vuFilm") await noterFilm({}, "Marqué vu");
+        else if (nom === "serieVue") await actionSerie("seen");
+        else await Actions[nom](t);          // aVoir, vu, alerte, favori, liste : la fiche suit (« ct:titre »)
       } catch (e) { toastErr(e); }
     });
   }
@@ -350,10 +435,11 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     if (o) { changerOnglet(o.dataset.o || o.dataset.oCible); return; }
     const act = e.target.closest("[data-act]");
     if (act) { actionPrincipale(act.dataset.act, act); return; }
-    if (e.target.closest("[data-lire]")) {
-      const r = $(".resume", el);
-      r.classList.toggle("plie");
-      e.target.closest("[data-lire]").textContent = r.classList.contains("plie") ? "Lire la suite" : "Réduire";
+    const lire = e.target.closest("[data-lire]");
+    if (lire) {
+      V.resume = !V.resume;
+      $(".resume", el).classList.toggle("plie", !V.resume);
+      lire.textContent = V.resume ? "Réduire" : "Lire la suite";
       return;
     }
     if (e.target.closest("[data-fav]")) { actionPrincipale("favori", e.target.closest("[data-fav]")); return; }
@@ -361,10 +447,8 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     const delv = e.target.closest("[data-del-vision]");
     if (delv) {
       await occupe(delv, async () => {
-        try {
-          const r = await api(`/api/watch/${delv.dataset.delVision}`, { method: "DELETE" });
-          await apresAction(r, "Visionnage retiré");
-        } catch (err) { toastErr(err); }
+        try { await finir(await api(`/api/watch/${delv.dataset.delVision}?etat=fiche`, { method: "DELETE" }), "Visionnage retiré"); }
+        catch (err) { toastErr(err); }
       });
       return;
     }
@@ -372,31 +456,32 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     if (sh) { basculerSaison(sh.closest(".saison")); return; }
     const sa = e.target.closest("[data-saison-act]");
     if (sa) {
-      await occupe(sa, async () => {
-        try { await actionSaison(Number(sa.closest(".saison").dataset.s), sa.dataset.saisonAct); }
-        catch (err) { toastErr(err); }
-      });
+      occupe(sa, () => actionSaison(Number(sa.closest(".saison").dataset.s), sa.dataset.saisonAct).catch(toastErr));
       return;
     }
     const se = e.target.closest("[data-serie-act]");
     if (se) {
       const a = se.dataset.serieAct;
       if (a === "unmark" && !(await confirmer("Tous les épisodes de la série redeviennent « non vus ».", { titre: "Tout décocher ?", ok: "Tout décocher", danger: true }))) return;
-      await occupe(se, async () => { try { await actionSerie(a); } catch (err) { toastErr(err); } });
+      occupe(se, () => actionSerie(a).catch(toastErr));
       return;
     }
     const epEl = e.target.closest(".ep[data-s]");
     if (epEl) {
+      const s = +epEl.dataset.s, n = +epEl.dataset.n;
       const ck = e.target.closest("[data-ck]");
       const plus = e.target.closest("[data-ep-menu]");
       if (ck) {
-        const ep = trouverEp(F, +epEl.dataset.s, +epEl.dataset.n) || {};
-        await occupe(ck, async () => {
-          try { await actionEpisode(+epEl.dataset.s, +epEl.dataset.n, ep.vu ? "remove" : "seen"); }
-          catch (err) { toastErr(err); }
-        });
+        const ep = trouverEp(F, s, n) || {};
+        const marque = () => actionEpisode(s, n, ep.vu ? "remove" : "seen").catch(toastErr);
+        // Série pas encore ajoutée : l'ajout prend un instant, la case attend.
+        if (F.enBiblio) marque(); else occupe(ck, marque);
       } else if (plus) menuEpisode(epEl, plus);
-      else if (e.target.closest(".nm")) epEl.classList.toggle("deplie");
+      else if (e.target.closest(".nm")) {
+        const k = `${s}-${n}`;
+        if (!V.deplies.delete(k)) V.deplies.add(k);
+        epEl.classList.toggle("deplie", V.deplies.has(k));
+      }
     }
   });
   el.addEventListener("submit", async (e) => {
@@ -407,9 +492,8 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     if (!jour) { form.jour.focus(); return; }
     await occupe(form.querySelector("button"), async () => {
       try {
-        const lid = V.F.lid || await assurerDansBiblio(t, "a_voir");
-        const r = await api(`/api/title/${lid}/watch`, { method: "POST", body: { date: jour } });
-        await apresAction(r, `Visionnage du ${fmtDate(jour, { annee: true })} ajouté`);
+        await noterFilm({ date: jour }, `Visionnage du ${fmtDate(jour, { annee: true })} ajouté`);
+        form.reset();
       } catch (err) { toastErr(err); }
     });
   });
@@ -424,7 +508,7 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     const i = bts.indexOf(o) + (e.key === "ArrowRight" ? 1 : -1);
     const b = bts[(i + bts.length) % bts.length];
     changerOnglet(b.dataset.o);
-    $(`.onglets [data-o="${b.dataset.o}"]`, el)?.focus();
+    b.focus();
   });
 
   function changerOnglet(k) {
@@ -439,24 +523,35 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     const haut = $(".fi-hero", el).offsetHeight - $(".fi-barre", el).offsetHeight;
     if (el.scrollTop > haut) el.scrollTop = haut;
     if (k === "infos") { chargerExtras(); plierResume(); }
+    if (k === "episodes") chargerSaisons();
     majToutesFleches(el);
   }
 
-  async function basculerSaison(sEl) {
-    const ouvrir = !sEl.classList.contains("ouverte");
-    sEl.classList.toggle("ouverte", ouvrir);
-    $(".saison-h", sEl).setAttribute("aria-expanded", ouvrir ? "true" : "false");
-    if (!ouvrir || V.F.enBiblio) return;
-    // Aperçu : les épisodes de la saison se chargent au premier dépliage.
+  /* Une saison ne dessine ses épisodes que lorsqu'elle est ouverte. */
+  const dessinerSaison = (s) => {
+    const sEl = $(`.saison[data-s="${s.numero}"]`, el);
+    if (sEl) majElement(sEl, htmlSaison(s, V.F, t, V));
+  };
+  function basculerSaison(sEl) {
     const s = V.F.saisons.find((x) => String(x.numero) === sEl.dataset.s);
-    if (!s || s.episodes) return;
-    try {
-      const { episodes } = await api(`/api/preview/season?tmdb_id=${V.F.tmdb_id}&saison=${s.numero}`, { signal: V.ctrl.signal });
-      s.episodes = episodes || [];
-      const c = $(".saison-c", sEl);
-      if (c) c.innerHTML = htmlContenuSaison(s, V.F, t);
-    } catch (e) {
-      if (e.name !== "AbortError") $(".saison-c", sEl).innerHTML = `<p class="muted petit" style="padding:12px 14px">Impossible de charger les épisodes.</p>`;
+    if (!s) return;
+    V.saisons.set(s.numero, !V.saisons.get(s.numero));
+    s.erreur = false;
+    dessinerSaison(s);
+    chargerSaisons();
+  }
+  /* Aperçu d'une série pas encore ajoutée : les épisodes d'une saison ouverte
+     se chargent quand on les regarde. */
+  function chargerSaisons() {
+    const F = V.F;
+    if (F.enBiblio || F.type !== "serie") return;
+    for (const s of F.saisons) {
+      if (!V.saisons.get(s.numero) || s.episodes || s.enCours || s.erreur) continue;
+      s.enCours = true;
+      api(`/api/preview/season?tmdb_id=${F.tmdb_id}&saison=${s.numero}`, { signal: V.ctrl.signal })
+        .then(({ episodes }) => { s.episodes = episodes || []; })
+        .catch((e) => { s.erreur = e.name !== "AbortError"; })
+        .finally(() => { s.enCours = false; if (!V.ferme && V.F === F) dessinerSaison(s); });
     }
   }
 
@@ -467,27 +562,32 @@ function ouvrirFiche(source, { onglet = null } = {}) {
     if (F.tmdb_id) items.push(["tmdb", "external", "Ouvrir sur TMDB"]);
     if (F.lid) items.push(["retirer", "trash", "Retirer de ma bibliothèque", true]);
     const lancer = async (a) => {
-      if (a === "liste") { await choisirListes(t); recharger(); }
+      if (a === "liste") choisirListes(t);
       else if (a === "ba") window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(F.bande_annonce)}`, "_blank", "noopener");
       else if (a === "tmdb") window.open(`https://www.themoviedb.org/${F.type === "serie" ? "tv" : "movie"}/${F.tmdb_id}`, "_blank", "noopener");
       else if (a === "retirer") {
         try { if (await Actions.retirer(t)) fermer(); } catch (e) { toastErr(e); }
       }
     };
-    if (pointeurFin() && dernierPointeur !== "touch") menuSimple(items, btn, lancer, F.titre);
-    else {
-      const f = feuille({ titre: esc(F.titre), html: `<div class="liste-r">${items.map(([a, i, txt, dn]) =>
-        `<button type="button" class="li${dn ? " dn" : ""}" data-a="${a}"><span class="li-ic">${ic(i)}</span><span class="tx">${esc(txt)}</span></button>`).join("")}</div>` });
-      f.el.addEventListener("click", async (ev) => {
-        const b = ev.target.closest("[data-a]");
-        if (!b) return;
-        await f.fermer();
-        lancer(b.dataset.a);
-      });
-    }
+    menuAdapte(items, btn, lancer, F.titre);
   }
 
-  recharger({ garder: false });
+  /* Déjà ouverte tout à l'heure : elle réapparaît telle quelle, puis se met à
+     jour. Sinon, un squelette avec ce qu'on sait déjà (affiche, titre). */
+  const deja = FICHES.get(cleDe(t));
+  if (deja && deja.F.enBiblio === !!t.lid) {
+    V.F = deja.F;
+    V.extras = deja.extras;
+    rendre();
+  } else {
+    el.innerHTML = `${htmlBarreHaut(t)}
+      <div class="fi-hero"><div class="fond"${styleFond(t)}></div>
+        <div class="fi-head"><div class="aff">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</div>
+          <div class="tx"><div class="fi-kick">${esc(libType(t))}${t.annee ? " · " + t.annee : ""}</div><h1 class="fi-t">${esc(t.titre || "")}</h1>
+            <div class="sk ln" style="width:140px;margin-top:12px"></div></div></div></div>
+      <div class="fi-corps">${squeletteLignes(4)}</div>`;
+  }
+  recharger();
   return { el, fermer };
 }
 
@@ -495,14 +595,6 @@ function ouvrirFiche(source, { onglet = null } = {}) {
 function trouverEp(F, s, n) {
   const sa = (F.saisons || []).find((x) => x.numero === s);
   return sa && sa.episodes ? sa.episodes.find((e) => e.numero === n) : null;
-}
-/* Sélecteur pour remettre le focus au même bouton après un nouveau rendu. */
-function cleFocus(a) {
-  const ep = a.closest(".ep[data-s]");
-  if (ep) return `.ep[data-s="${ep.dataset.s}"][data-n="${ep.dataset.n}"] ${a.matches("[data-ck]") ? "[data-ck]" : "[data-ep-menu]"}`;
-  if (a.dataset.act) return `[data-act="${a.dataset.act}"]`;
-  if (a.dataset.o) return `.onglets [data-o="${a.dataset.o}"]`;
-  return null;
 }
 
 /* Petit menu flottant générique (ordinateur). */
@@ -565,7 +657,7 @@ function htmlBarreHaut(F) {
   </div>`;
 }
 
-function htmlHero(F, t) {
+function htmlHero(F) {
   const kick = [libType(F), F.annee, ...(F.genres || []).slice(0, 2)].filter(Boolean).map(esc).join(" · ");
   const mt = [];
   if (F.note_tmdb) mt.push(`<span class="note">${ic("staron", "s16")}${noteTxt(F.note_tmdb)}</span>`);
@@ -585,7 +677,7 @@ function htmlHero(F, t) {
       a_voir: "À voir plus tard", en_cours: "En cours" }[F.statut];
     prog = `<div class="fi-prog"><span class="etq-s ${F.statut}">${ic(F.statut === "vu" ? "check" : F.statut === "a_voir" ? "bookmarkon" : "play", "s16")}${esc(lib)}</span></div>`;
   }
-  return `<div class="fi-hero"><div class="fond"${F.fond || F.affiche ? ` style="background-image:url('${cssUrl(F.fond || F.affiche)}')"` : ""}></div>
+  return `<div class="fi-hero"><div class="fond"${styleFond(F)}></div>
     <div class="fi-head"><div class="aff">${F.affiche ? `<img src="${posterSrc(F.affiche)}" alt="">` : ""}</div>
       <div class="tx"><div class="fi-kick">${kick}</div><h1 class="fi-t">${esc(F.titre)}</h1>
         <div class="fi-mt">${mt.join("")}</div>${prog}</div></div></div>`;
@@ -596,9 +688,9 @@ function htmlOnglets(F, actif) {
     `<button type="button" role="tab" id="fo-${k}" data-o="${k}" class="${k === actif ? "on" : ""}" aria-selected="${k === actif}" tabindex="${k === actif ? 0 : -1}">${nom}</button>`).join("")}</div>`;
 }
 
-function htmlPanneau(k, F, t, etat) {
-  if (k === "episodes") return htmlEpisodes(F, t, etat);
-  if (k === "infos") return htmlInfos(F, t);
+function htmlPanneau(k, F, t, V) {
+  if (k === "episodes") return htmlEpisodes(F, t, V);
+  if (k === "infos") return htmlInfos(F, t, V);
   if (k === "casting") return htmlCasting(F);
   return htmlOu(F);
 }
@@ -641,10 +733,11 @@ function htmlActions(F, t) {
 }
 
 /* --- Infos (F5, F6) */
-function htmlInfos(F, t) {
+const htmlExtra = (V, cle) => V.extras[cle] ? htmlRangee(V.extras[cle].titre, V.extras[cle].items) : "";
+function htmlInfos(F, t, V) {
   let h = "";
   if (F.resume) {
-    h += `<p class="resume plie">${esc(F.resume)}</p><button type="button" class="lire" data-lire>Lire la suite</button>`;
+    h += `<p class="resume${V.resume ? "" : " plie"}">${esc(F.resume)}</p><button type="button" class="lire" data-lire>${V.resume ? "Réduire" : "Lire la suite"}</button>`;
   } else h += `<p class="muted">Pas de résumé pour l'instant.</p>`;
   const tags = (F.genres || []).map((g) => `<span class="tag">${esc(g)}</span>`);
   if (F.pays) tags.push(`<span class="tag">${esc(F.pays)}</span>`);
@@ -668,7 +761,7 @@ function htmlInfos(F, t) {
   if (infos.length) h += `<div class="infos-g">${infos.map(([k, v]) => `<div class="info-b"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>`;
 
   if (F.enBiblio) h += htmlHistorique(F, t);
-  h += `<div data-extra="similaires"></div><div data-extra="saga"></div>`;
+  h += ["similaires", "saga"].map((cle) => `<div data-cle="x-${cle}" data-extra="${cle}">${htmlExtra(V, cle)}</div>`).join("");
   return h;
 }
 
@@ -738,10 +831,10 @@ function saisonCible(F) {
   return F.enBiblio ? null : (F.saisons[0] || {}).numero;
 }
 
-function htmlEpisodes(F, t, { ouvertes = null, fermees = null } = {}) {
+function htmlEpisodes(F, t, V) {
   let h = "";
   if (F.enBiblio && F.temps && F.temps.minutes > 0) {
-    h += `<div class="temps-serie">${ic("clock")}<span><b>${esc(F.temps.texte)}</b> passés sur cette série · ${pluriel(F.temps.episodes, "épisode vu", "épisodes vus")}${F.temps.fois > 1 ? ` · revue ×${F.temps.fois}` : ""}${F.temps.converti ? ` · ≈ ${esc(F.temps.converti)}` : ""}</span></div>`;
+    h += `<div class="temps-serie">${ic("clock")}<span><b>${esc(F.temps.texte)}</b> passés sur cette série · ${pluriel(F.temps.episodes, "épisode vu", "épisodes vus")}${F.temps.fois > 1 ? ` · revue ×${F.temps.fois}` : ""}${F.temps.converti && F.temps.converti !== F.temps.texte ? ` · ≈ ${esc(F.temps.converti)}` : ""}</span></div>`;
   }
   if (F.prochain && F.prochain.date_diff && aVenir(F.prochain.date_diff)) {
     const p = F.prochain;
@@ -750,12 +843,7 @@ function htmlEpisodes(F, t, { ouvertes = null, fermees = null } = {}) {
   if (!F.enBiblio) h += `<div class="annonce">${ic("info")}<span>Coche un épisode : la série s'ajoute à ta bibliothèque et ta progression est suivie.</span></div>`;
   if (F.sync) h += `<div class="annonce">${ic("spin", "tourne")}<span>Chargement des épisodes…</span></div>`;
   if (!(F.saisons || []).length) return h + (F.sync ? "" : videHtml("tv", "Épisodes indisponibles", "TMDB ne liste pas encore d'épisode pour cette série."));
-  const cible = saisonCible(F);
-  for (const s of F.saisons) {
-    const k = String(s.numero);
-    const ouverte = ouvertes && (ouvertes.has(k) || fermees.has(k)) ? ouvertes.has(k) : s.numero === cible;
-    h += htmlSaison(s, F, t, ouverte);
-  }
+  for (const s of F.saisons) h += htmlSaison(s, F, t, V);
   if (F.enBiblio) {
     const diff = F.saisons.reduce((a, s) => a + (s.diffuses || 0), 0);
     const vus = F.saisons.reduce((a, s) => a + (s.episodes || []).filter((e) => estDiffuse(e) && e.vu).length, 0);
@@ -768,7 +856,10 @@ function htmlEpisodes(F, t, { ouvertes = null, fermees = null } = {}) {
   return h;
 }
 
-function htmlSaison(s, F, t, ouverte) {
+/* Seule une saison ouverte dessine ses épisodes : la fiche d'une série de plus
+   de mille épisodes s'ouvre aussi vite que les autres. */
+function htmlSaison(s, F, t, V) {
+  const ouverte = !!V.saisons.get(s.numero);
   let diff, vus, total, futurs = 0, premiere = null, fois = 0;
   if (F.enBiblio) {
     const eps = s.episodes || [];
@@ -798,11 +889,12 @@ function htmlSaison(s, F, t, ouverte) {
       <span class="anneau${pct > 0 && pct < 100 ? " cours" : ""}" style="--p:${pct}"><b>${vus}/${diff || total || 0}</b></span>
       <span class="tx"><b>Saison ${s.numero}${esc(nom)}</b><span>${esc(sous)}</span></span>
       ${ic("chev", "s18 chev")}</button>
-    <div class="saison-c">${F.enBiblio || s.episodes ? htmlContenuSaison(s, F, t) : `<div style="padding:10px 14px">${squeletteLignes(3)}</div>`}</div>
+    <div class="saison-c">${!ouverte ? "" : F.enBiblio || s.episodes ? htmlContenuSaison(s, F, V)
+      : s.erreur ? `<p class="muted petit" style="padding:12px 14px">Impossible de charger les épisodes.</p>` : `<div style="padding:10px 14px">${squeletteLignes(3)}</div>`}</div>
   </div>`;
 }
 
-function htmlContenuSaison(s, F, t) {
+function htmlContenuSaison(s, F, V) {
   const eps = s.episodes || [];
   const aired = eps.filter(estDiffuse), futurs = eps.filter((e) => !estDiffuse(e));
   const vus = aired.filter((e) => e.vu).length;
@@ -811,15 +903,15 @@ function htmlContenuSaison(s, F, t) {
   if (F.enBiblio && aired.length && vus >= aired.length) btns.push(`<button type="button" class="btn xs" data-saison-act="revu">${ic("rotate", "s16")}J'ai revu la saison</button>`);
   if (F.enBiblio && vus) btns.push(`<button type="button" class="btn xs gh" data-saison-act="unmark">${ic("x", "s16")}Décocher</button>`);
   let h = btns.length ? `<div class="saison-act">${btns.join("")}</div>` : "";
-  h += aired.map((e) => htmlEp(e, F, t)).join("");
+  h += aired.map((e) => htmlEp(e, F, V)).join("");
   if (!eps.length) h += `<p class="muted petit" style="padding:12px 14px">Aucun épisode pour l'instant.</p>`;
   if (futurs.length) {
-    h += `<div class="eps-futurs"><div class="lbl-mono">${ic("hourglass", "s16")}À venir</div>${futurs.map((e) => htmlEp(e, F, t)).join("")}</div>`;
+    h += `<div class="eps-futurs"><div class="lbl-mono">${ic("hourglass", "s16")}À venir</div>${futurs.map((e) => htmlEp(e, F, V)).join("")}</div>`;
   }
   return h;
 }
 
-function htmlEp(e, F, t) {
+function htmlEp(e, F, V) {
   const diffuse = estDiffuse(e);
   const nx = F.P && F.P.next;
   const hl = !!nx && nx.saison === e.saison && nx.numero === e.numero;
@@ -832,7 +924,7 @@ function htmlEp(e, F, t) {
   const ck = diffuse
     ? `<button type="button" class="ck${e.vu ? " on" : ""}" data-ck aria-pressed="${e.vu ? "true" : "false"}" aria-label="${codeEp(e.saison, e.numero)}, ${etat}. ${e.vu ? "Retirer un visionnage" : "Marquer vu"}">${e.vu && e.nb_vues > 1 ? `<span class="nb">×${e.nb_vues}</span>` : ic("check", "s16")}</button>`
     : `<span class="decompte">${dans(joursJusqua(e.date_diff || isoLocal()))}</span>`;
-  return `<div class="ep${hl ? " hl" : ""}${diffuse ? "" : " futur"}" data-s="${e.saison}" data-n="${e.numero}">
+  return `<div class="ep${hl ? " hl" : ""}${diffuse ? "" : " futur"}${V.deplies.has(`${e.saison}-${e.numero}`) ? " deplie" : ""}" data-s="${e.saison}" data-n="${e.numero}">
     <span class="nb">É${e.numero}</span>
     <div class="nm"><b>${esc(e.nom || "Épisode " + e.numero)}</b>${meta.length ? `<span>${esc(meta.join(" · "))}</span>` : ""}${e.resume ? `<p>${esc(e.resume)}</p>` : ""}</div>
     ${diffuse ? `<button type="button" class="plus" data-ep-menu aria-label="Plus d'actions pour ${codeEp(e.saison, e.numero)}">${ic("dots", "s18")}</button>` : ""}

@@ -13,7 +13,7 @@ const Biblio = {
   f: "tout", genre: "", tri: "ajout", q: "",
   vue: ["grille", "liste", "rangees"].includes(PREFS.vue_biblio) ? PREFS.vue_biblio : "grille",
   choix: null,                   // Set des clés choisies (B4), sinon null
-  _liste: [], _n: 0, _obs: null, _ext: 0, _ctrl: null, _sel: null,
+  _liste: [], _n: 0, _obs: null, _ext: 0, _ctrl: null, _sel: null, _genres: "",
 };
 
 /* ------------------------------------------------------- filtres et tri */
@@ -69,8 +69,10 @@ function majGenresBib(tous) {
   for (const t of tous) for (const g of t.genres || []) compte.set(g, (compte.get(g) || 0) + 1);
   const genres = [...compte].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr"));
   if (Biblio.genre && !compte.has(Biblio.genre)) Biblio.genre = "";
-  sel.innerHTML = `<option value="">Tous les genres</option>` + genres.map(([g, n]) =>
-    `<option value="${esc(g)}"${g === Biblio.genre ? " selected" : ""}>${esc(g)} (${nb(n)})</option>`).join("");
+  const html = `<option value="">Tous les genres</option>` + genres.map(([g, n]) =>
+    `<option value="${esc(g)}">${esc(g)} (${nb(n)})</option>`).join("");
+  if (html !== Biblio._genres) { Biblio._genres = html; sel.innerHTML = html; }
+  sel.value = Biblio.genre;
 }
 
 /* ------------------------------------------------------------- affichage */
@@ -103,13 +105,13 @@ function rendreBib({ garder = false } = {}) {
   // Rangées par statut (B3) : seulement quand aucun statut n'est filtré.
   if (Biblio.vue === "rangees" && ["tout", "film", "serie", "favori"].includes(Biblio.f)) {
     const groupes = [["en_cours", "En cours"], ["a_voir", "À voir plus tard"], ["vu", "Vus"]];
-    box.innerHTML = `<div class="rangees-l${sel}">${groupes.map(([st, nom]) => {
+    majHtml(box, `<div class="rangees-l${sel}">${groupes.map(([st, nom]) => {
       const items = liste.filter((t) => t.statut === st);
       if (!items.length) return "";
       const lien = items.length > 30 ? `<a class="lien-r" href="#bibliotheque/${st}">Tout voir · ${nb(items.length)}${ic("chev", "s16")}</a>`
         : `<span class="muted petit mono">${nb(items.length)}</span>`;
       return htmlRangee(nom, items.slice(0, 30), { cle: st, lien });
-    }).join("")}</div>`;
+    }).join("")}</div>`);
     majToutesFleches(box);
     marquerChoisis();
     return;
@@ -117,9 +119,9 @@ function rendreBib({ garder = false } = {}) {
   const n = garder ? Math.max(Biblio._n, PAR_LOT_BIB) : PAR_LOT_BIB;
   Biblio._n = Math.min(n, liste.length);
   const morceau = liste.slice(0, Biblio._n);
-  box.innerHTML = Biblio.vue === "liste"
-    ? `<div class="liste-t${sel}" id="bib-items">${morceau.map(htmlLigne).join("")}</div>`
-    : `<div class="grille${sel}" id="bib-items">${morceau.map((t) => htmlCarte(t)).join("")}</div>`;
+  majHtml(box, Biblio.vue === "liste"
+    ? `<div class="liste-t${sel}" id="bib-items" data-cle="liste">${morceau.map(htmlLigne).join("")}</div>`
+    : `<div class="grille${sel}" id="bib-items" data-cle="grille">${morceau.map((t) => htmlCarte(t)).join("")}</div>`);
   if (Biblio._n < liste.length) suiteBib(box);
   marquerChoisis();
 }
@@ -161,14 +163,13 @@ async function chargerBib({ forcer = false } = {}) {
   }
 }
 
-/* Après un marquage : la bibliothèque se remet à jour un instant plus tard,
-   pour ne pas faire disparaître une affiche sous le doigt. */
+/* Après un marquage : la bibliothèque se range à nouveau un instant plus tard,
+   pour ne pas faire disparaître une affiche sous le doigt. Tout est déjà en
+   mémoire (MaBiblio) : rien n'est redemandé au serveur, sauf après un import. */
 const rafraichirBib = plusTard(() => {
-  if (Nav.page !== "bibliotheque" || Biblio.choix || Couches.pile.some((c) => !c.vue)) {
-    if (Nav.page === "bibliotheque") rafraichirBib();
-    return;
-  }
-  chargerBib({ forcer: true });
+  if (Nav.page !== "bibliotheque") return;      // elle se redessine en y revenant
+  if (Biblio.choix || Couches.pile.some((c) => !c.vue)) { rafraichirBib(); return; }
+  if (MaBiblio._perimee) chargerBib(); else rendreBib({ garder: true });
 }, 1500);
 document.addEventListener("ct:titre", () => { if (MaBiblio.titres) rafraichirBib(); });
 
@@ -274,28 +275,32 @@ async function actionGroupee(nom, btn) {
     if (!ok) return;
   }
   await occupe(btn, async () => {
-    const jetons = [];
-    let echecs = 0;
-    for (const t of titres) {
-      try {
-        let r;
-        if (nom === "retirer") r = await api(`/api/library/${t.lid}`, { method: "DELETE" });
-        else if (dejaVu(t)) continue;      // déjà vu : pas de revisionnage en lot
-        else if (t.type === "serie") r = await api(`/api/title/${t.lid}/mark`, { method: "POST", body: { action: "seen" } });
-        else r = await api(`/api/library/${t.lid}`, { method: "PATCH", body: { statut: "vu" } });
-        if (r && r.annuler) jetons.push(r.annuler);
-      } catch (_) { echecs++; }
-    }
-    const fait = nom === "retirer" ? `${pluriel(titres.length - echecs, "titre retiré", "titres retirés")}`
-      : `${pluriel(jetons.length, "titre marqué vu", "titres marqués vus")}`;
-    const apres = async () => { await MaBiblio.charger({ forcer: true }); titres.forEach((t) => actualiserTitre(t, { signal: false }).catch(() => {})); rendreBib({ garder: true }); };
-    toast(echecs ? `${fait} · ${echecs} en échec` : fait, { annuler: jetons.length ? jetons : null, apres, erreur: !!echecs && !jetons.length });
-    if (Biblio._sel) await Couches.fermer(Biblio._sel.couche);
-    await MaBiblio.charger({ forcer: true }).catch(() => {});
-    titres.forEach((t) => actualiserTitre(t, { signal: false }).catch(() => {}));
-    rendreBib({ garder: true });
-    signaler("titre", { lot: true });
+    try {
+      const r = await envoyerLot(titres, { action: nom });
+      if (!r.touches) toast(nom === "vu" ? "Ces titres sont déjà vus" : "Rien à changer");
+      else {
+        toast(nom === "retirer" ? pluriel(r.touches, "titre retiré", "titres retirés")
+          : pluriel(r.touches, "titre marqué vu", "titres marqués vus"), { annuler: r.annuler, apres: apresLotAnnule });
+      }
+      if (Biblio._sel) await Couches.fermer(Biblio._sel.couche);
+      rendreBib({ garder: true });
+    } catch (e) { toastErr(e); }
   });
+}
+
+/* Une seule demande et un seul « Annuler » pour toute la sélection. Les titres
+   prennent l'état rendu par le serveur (retirés : plus rien). */
+async function envoyerLot(titres, corps) {
+  const r = await api("/api/library/lot", { method: "POST", body: { ids: titres.map((t) => t.lid), ...corps } });
+  const cartes = new Map((r.titres || []).map((x) => [x.id, x]));
+  for (const t of titres) await actualiserTitre(t, { etat: { titre: cartes.get(t.lid) || null }, signal: false });
+  signaler("titre", { lot: true, titres });
+  return r;
+}
+async function apresLotAnnule() {
+  await MaBiblio.charger({ forcer: true }).catch(() => {});
+  rendreBib({ garder: true });
+  signaler("titre", { lot: true, titres: [] });
 }
 
 async function listeGroupee(titres) {
@@ -316,14 +321,14 @@ async function listeGroupee(titres) {
     } catch (e) { f.corps.innerHTML = erreurHtml(e); }
   };
   const ranger = async (id, nom, btn) => occupe(btn, async () => {
-    let n = 0;
-    for (const t of titres) {
-      try { await api(`/api/lists/${id}/items`, { method: "POST", body: { titre_id: t.lid } }); n++; } catch (_) { /* déjà dedans */ }
-    }
-    toast(`${pluriel(n, "titre rangé", "titres rangés")} dans « ${nom} »`);
-    signaler("listes", { id: Number(id) });
-    await f.fermer();
-    if (Biblio._sel) Couches.fermer(Biblio._sel.couche);
+    try {
+      const r = await envoyerLot(titres, { action: "liste", liste_id: Number(id) });
+      toast(r.touches ? `${pluriel(r.touches, "titre rangé", "titres rangés")} dans « ${nom} »` : `Déjà dans « ${nom} »`,
+        { annuler: r.touches ? r.annuler : null, apres: () => { apresLotAnnule(); signaler("listes", { id: Number(id) }); } });
+      signaler("listes", { id: Number(id) });
+      await f.fermer();
+      if (Biblio._sel) Couches.fermer(Biblio._sel.couche);
+    } catch (e) { toastErr(e); }
   });
   await rendre();
   f.el.addEventListener("click", (e) => {
@@ -445,7 +450,7 @@ function ajoutManuel() {
         toast(`« ${titre} » ajouté à ta bibliothèque`);
         await MaBiblio.charger({ forcer: true }).catch(() => {});
         rendreBib({ garder: true });
-        signaler("titre", { lid: r.id, type });
+        signaler("titre", { titre: TITRES.get("l" + r.id), lid: r.id, type, classement: true });
       } catch (err) { toastErr(err); }
     });
   });
@@ -463,7 +468,7 @@ $("#bib-vue")?.addEventListener("click", (e) => {
   if (!b || b.dataset.vue === Biblio.vue) return;
   Biblio.vue = b.dataset.vue;
   rendreBib();
-  // Le dernier affichage choisi devient celui du démarrage (Paramètres → Apparence).
+  // Le dernier affichage choisi devient celui du démarrage (Paramètres → Affichage).
   enregistrerPrefs({ vue_biblio: Biblio.vue }, { message: "" }).catch(() => {});
 });
 $("#bib-genre")?.addEventListener("change", (e) => { Biblio.genre = e.target.value; rendreBib(); });

@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request
 import auth
 import db
 from context import get_tmdb
-from services import presets, sync
+from services import presets, sync, undo
 from tmdb import TMDBError
 
 bp = Blueprint("lists", __name__, url_prefix="/api")
@@ -101,10 +101,14 @@ def lists():
     # une liste », cases cochées d'avance).
     titre_id = request.args.get("titre_id", type=int)
     if titre_id:
+        dedans = {r["liste_id"] for r in db.q(
+            "SELECT liste_id FROM liste_items WHERE titre_id = ?", (titre_id,))}
+        t = db.q1("SELECT statut, favori FROM titres WHERE id = ? AND compte_id = ?",
+                  (titre_id, auth.compte_courant_id())) or {}
+        regle = {"a_voir": t.get("statut") == "a_voir", "favoris": bool(t.get("favori"))}
         for liste in listes:
-            sql, params = _titres_sql(liste)
-            liste["contient"] = bool(db.q1("SELECT 1" + sql + " AND t.id = ?",
-                                           (*params, titre_id)))
+            liste["contient"] = bool(t) and (liste["id"] in dedans
+                                             or regle.get(liste["systeme"], False))
     return jsonify(listes=listes)
 
 
@@ -141,18 +145,19 @@ def reorder(liste_id):
     if row["systeme"]:
         return jsonify(error="L'ordre des listes système suit tes titres."), 400
     ids = (request.get_json(silent=True) or {}).get("titres")
-    if not isinstance(ids, list):
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
         return jsonify(error="Ordre invalide."), 400
-    for rang, titre_id in enumerate(ids):
-        db.run("UPDATE liste_items SET rang = ? WHERE liste_id = ? AND titre_id = ?",
-               (rang, liste_id, int(titre_id)))
+    with db.ensemble():
+        for rang, titre_id in enumerate(ids):
+            db.run("UPDATE liste_items SET rang = ? WHERE liste_id = ? AND titre_id = ?",
+                   (rang, liste_id, titre_id))
     return jsonify(ok=True)
 
 
 @bp.post("/lists")
 @auth.login_required
 def create():
-    nom = (request.get_json(silent=True) or {}).get("nom", "").strip()
+    nom = str((request.get_json(silent=True) or {}).get("nom") or "").strip()
     if not nom:
         return jsonify(error="Nom de liste requis."), 400
     liste_id = db.run("INSERT INTO listes (compte_id, nom, cree) VALUES (?, ?, ?)",
@@ -194,23 +199,38 @@ def items(liste_id):
 def add_item(liste_id):
     cid = auth.compte_courant_id()
     titre_id = (request.get_json(silent=True) or {}).get("titre_id")
-    liste = db.q1("SELECT systeme FROM listes WHERE id = ? AND compte_id = ?",
-                  (liste_id, cid))
+    liste = liste_du_compte(liste_id)
     if not liste:
         return jsonify(error="Liste introuvable."), 404
     if not db.q1("SELECT id FROM titres WHERE id = ? AND compte_id = ?", (titre_id, cid)):
         return jsonify(error="Titre introuvable."), 404
+    with db.ensemble():
+        ranger(liste, titre_id)
+    return jsonify(ok=True)
+
+
+def liste_du_compte(liste_id):
+    return db.q1("SELECT id, systeme FROM listes WHERE id = ? AND compte_id = ?",
+                 (liste_id, auth.compte_courant_id()))
+
+
+def ranger(liste, titre_id, lot=None):
+    """Range un titre du compte dans une liste ; False s'il y était déjà.
+    ``lot`` (facultatif) retient de quoi annuler."""
+    lot = lot or undo.Lot()
     if liste["systeme"] == "favoris":
         # « Favoris » suit la seule règle du cœur : pas de ligne en plus, qui
         # gardait le titre dans la liste une fois le cœur décoché.
-        db.run("UPDATE titres SET favori = 1 WHERE id = ? AND compte_id = ?",
-               (titre_id, cid))
-        return jsonify(ok=True)
+        lot.colonnes("titres", titre_id, ["favori"])
+        return bool(db.run_n("UPDATE titres SET favori = 1 WHERE id = ? AND favori = 0",
+                             (titre_id,)))
     rang = db.q1("SELECT COALESCE(MAX(rang),0)+1 AS r FROM liste_items "
-                 "WHERE liste_id = ?", (liste_id,))["r"]
-    db.run("INSERT OR IGNORE INTO liste_items (liste_id, titre_id, rang, ajoute) "
-           "VALUES (?,?,?,?)", (liste_id, titre_id, rang, int(time.time())))
-    return jsonify(ok=True)
+                 "WHERE liste_id = ?", (liste["id"],))["r"]
+    if not db.run_n("INSERT OR IGNORE INTO liste_items (liste_id, titre_id, rang, ajoute) "
+                    "VALUES (?,?,?,?)", (liste["id"], titre_id, rang, int(time.time()))):
+        return False
+    lot.retire_item(liste["id"], titre_id)
+    return True
 
 
 @bp.delete("/lists/<int:liste_id>/items/<int:titre_id>")

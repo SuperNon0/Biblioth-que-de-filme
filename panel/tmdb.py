@@ -186,12 +186,12 @@ class TMDB:
     def discover(self, media="movie", page=1, sort_by="popularity.desc",
                  genre=None, year=None, country=None, vote_count_gte=None,
                  year_gte=None, year_lte=None, provider=None, note_min=None,
-                 runtime_lte=None, inclus=False):
+                 runtime_lte=None, inclus=False, jusqu_a=None):
         """Catalogue filtrable pour l'onglet Découverte et les suggestions.
 
         ``runtime_lte`` : durée maximale (minutes) ; ``inclus`` : avec
         ``provider``, seulement ce qui est compris dans l'abonnement (ni achat
-        ni location)."""
+        ni location) ; ``jusqu_a`` : sorti au plus tard ce jour (AAAA-MM-JJ)."""
         params = {"page": page, "sort_by": sort_by, "include_adult": "false"}
         if runtime_lte:
             params["with_runtime.lte"] = runtime_lte
@@ -220,6 +220,8 @@ class TMDB:
             params[f"{date_field}.gte"] = f"{year_gte}-01-01"
         if year_lte:
             params[f"{date_field}.lte"] = f"{year_lte}-12-31"
+        elif jusqu_a:
+            params[f"{date_field}.lte"] = jusqu_a
         data = self._get(f"/discover/{media}", **params)
         return {
             "results": [self._brief(r, media) for r in data.get("results", [])],

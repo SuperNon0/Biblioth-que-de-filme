@@ -183,8 +183,8 @@ if (window.Commun) {
         ${seg("affiche", [["s", "Petites"], ["m", "Moyennes"], ["l", "Grandes"]])}</div>
       <div class="reg-sec"><label class="reg-l"><span class="tx"><b>Titres sous les affiches ${qTxt("Titres sous les affiches", "Le titre et l'année sous chaque affiche. Éteint : seulement les affiches.")}</b></span>
         <input type="checkbox" class="sw" data-legendes${PREFS.legendes ? " checked" : ""}></label></div>
-      <div class="reg-sec"><div class="lbl-mono">Bibliothèque ${qTxt("Affichage de la bibliothèque", "En grille d'affiches, ou en liste avec plus de détails.")}</div>
-        ${seg("vue_biblio", [["grille", "Grille"], ["liste", "Liste"]])}</div>`;
+      <div class="reg-sec"><div class="lbl-mono">Bibliothèque ${qTxt("Affichage de la bibliothèque", "En grille d'affiches, en liste avec plus de détails, ou en rangées par statut (en cours, à voir, vus).")}</div>
+        ${seg("vue_biblio", [["grille", "Grille"], ["liste", "Liste"], ["rangees", "Rangées"]])}</div>`;
     el.addEventListener("click", (e) => {
       const b = e.target.closest("[data-pref] [data-v]");
       if (!b) return;

@@ -21,7 +21,9 @@ const SUR_PARAMETRES = CT.pageInitiale === "parametres";
 const Pages = {};
 
 function lireHash(h = location.hash) {
-  const [page, ...reste] = decodeURIComponent(String(h || "").replace(/^#/, "")).split("/");
+  let brut = String(h || "").replace(/^#/, "");
+  try { brut = decodeURIComponent(brut); } catch (_) { /* adresse abîmée (« % » seul) : lue telle quelle */ }
+  const [page, ...reste] = brut.split("/");
   return { page: PAGES.includes(page) ? page : null, sous: reste.join("/") || null };
 }
 
@@ -128,7 +130,8 @@ const majMesListes = plusTard(async () => {
   } catch (_) { /* la barre garde l'ancienne version */ }
 }, 400);
 document.addEventListener("ct:listes", majMesListes);
-document.addEventListener("ct:titre", majMesListes);
+// Un épisode de plus ne change ni les listes ni leurs nombres de titres.
+document.addEventListener("ct:titre", (e) => { if (!e.detail?.titre || e.detail.classement) majMesListes(); });
 
 /* ------------------------------------- palette « Chercher un titre » (N3) */
 /* Ouverte par les boutons [data-palette] des pages (Accueil, Bibliothèque).
@@ -191,22 +194,22 @@ function ouvrirPalette(texte = "") {
   const ligne = (it, i) => {
     const on = i === sel ? " on" : "";
     if (it.k === "cmd") {
-      return `<button type="button" class="pal-it${on}" role="option" data-i="${i}"><span class="ico">${ic(it.c.i, "s18")}</span>
+      return `<button type="button" class="pal-it${on}" role="option" data-cle="c-${esc(it.c.t)}" data-i="${i}"><span class="ico">${ic(it.c.i, "s18")}</span>
         <span class="tx"><b>${esc(it.c.t)}</b>${it.c.s ? `<span>${esc(it.c.s)}</span>` : ""}</span></button>`;
     }
     if (it.k === "pers") {
       const p = it.p;
-      return `<button type="button" class="pal-it${on}" role="option" data-i="${i}"><span class="mini rond">${p.photo ? `<img src="${posterSrc(p.photo)}" alt="" loading="lazy">` : ""}</span>
+      return `<button type="button" class="pal-it${on}" role="option" data-cle="p-${Number(p.id) || 0}" data-i="${i}"><span class="mini rond">${p.photo ? `<img src="${posterSrc(p.photo)}" alt="" loading="lazy">` : ""}</span>
         <span class="tx"><b>${esc(p.nom)}</b><span>${esc([p.metier, (p.connu_pour || []).join(", ")].filter(Boolean).join(" · "))}</span></span></button>`;
     }
     const t = it.t;
     const etq = t.statut ? `<span class="etq ${t.statut}">${esc(etiquetteStatut(t))}</span>`
       : `<span class="etq" data-ajout="${i}" role="button" title="Ajouter à « À voir plus tard »">${ic("plus", "s16")}À voir</span>`;
     const lg = legendeCarte(t);
-    return `<button type="button" class="pal-it${on}" role="option" data-i="${i}"><span class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy">` : ""}</span>
+    return `<button type="button" class="pal-it${on}" role="option" data-cle="${cleDe(t)}" data-i="${i}"><span class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy">` : ""}</span>
       <span class="tx"><b>${esc(t.titre)}</b><span>${esc(lg.txt)}</span></span>${etq}</button>`;
   };
-  const rendre = (groupes) => {
+  const rendre = (groupes, attente = false) => {
     items = [];
     let html = "";
     for (const g of groupes) {
@@ -215,7 +218,8 @@ function ouvrirPalette(texte = "") {
       for (const it of g.items) { html += ligne(it, items.length); items.push(it); }
     }
     if (sel >= items.length) sel = 0;
-    res.innerHTML = html || (champ.value.trim().length > 1 ? `<p class="muted petit" style="padding:12px 10px">Rien trouvé pour « ${esc(champ.value.trim())} ».</p>` : "");
+    if (attente) html += `<div class="pal-g">${ic("sparkle", "s16")}Sur TMDB</div><div class="sk sk-l" aria-hidden="true"></div>`;
+    majHtml(res, html || (champ.value.trim().length > 1 ? `<p class="muted petit" style="padding:12px 10px">Rien trouvé pour « ${esc(champ.value.trim())} ».</p>` : ""));
   };
   const majSel = () => {
     $$(".pal-it", res).forEach((b) => b.classList.toggle("on", Number(b.dataset.i) === sel));
@@ -223,23 +227,33 @@ function ouvrirPalette(texte = "") {
     if (b) b.scrollIntoView({ block: "nearest" });
   };
 
-  const chercher = async () => {
+  /* Ta bibliothèque et les raccourcis répondent à chaque lettre ; TMDB est
+     interrogé dès que la frappe s'arrête, et ses résultats s'ajoutent dessous. */
+  let groupes = [], locaux = [], ext = Promise.resolve();
+  const chercher = () => {
     const q = champ.value.trim();
     const nq = sansAccents(q);
-    const my = ++seq;
+    seq++;
     if (ctrl) ctrl.abort();
     const cmds = COMMANDES.filter((c) => (!c.si || c.si()) && (!nq || sansAccents(`${c.t} ${c.s || ""} ${c.mots || ""}`).includes(nq)))
       .slice(0, nq ? 4 : 6).map((c) => ({ k: "cmd", c }));
     const biblio = MaBiblio.titres || [];
-    const locaux = nq ? biblio.filter((t) => sansAccents(t.titre).includes(nq)).slice(0, 6)
+    locaux = nq ? biblio.filter((t) => sansAccents(t.titre).includes(nq)).slice(0, 6)
       : biblio.filter((t) => t.statut === "en_cours").slice(0, 4);
-    const groupes = [
+    groupes = [
       { t: nq ? "Ta bibliothèque" : "En cours", i: "lib", items: locaux.map((t) => ({ k: "t", t })) },
       { t: "Raccourcis", i: "zap", items: cmds },
     ];
     sel = 0;
-    rendre(groupes);
-    if (q.length < 2 || !CT.tmdb) return;
+    const suite = q.length >= 2 && !!CT.tmdb;
+    rendre(groupes, suite);
+    if (suite) chercherBientot(); else ext = Promise.resolve();
+  };
+  const chercherBientot = plusTard(() => { ext = chercherTmdb(); }, 220);
+  const chercherTmdb = async () => {
+    const q = champ.value.trim();
+    const my = seq;
+    if (ferme || q.length < 2) return;
     ctrl = new AbortController();
     try {
       const [tm, pe] = await Promise.all([
@@ -249,17 +263,25 @@ function ouvrirPalette(texte = "") {
       ]);
       if (my !== seq || ferme) return;
       const dejaLa = new Set(locaux.map(cleDe));
-      const ext = (tm.results || []).map(retenir).filter((t) => !dejaLa.has(cleDe(t))).slice(0, 8);
-      groupes.push({ t: "Sur TMDB", i: "sparkle", items: ext.map((t) => ({ k: "t", t })) });
+      const trouves = (tm.results || []).map(retenir).filter((t) => !dejaLa.has(cleDe(t))).slice(0, 8);
+      groupes.push({ t: "Sur TMDB", i: "sparkle", items: trouves.map((t) => ({ k: "t", t })) });
       groupes.push({ t: "Personnes", i: "users", items: (pe.results || []).slice(0, 3).map((p) => ({ k: "pers", p })) });
       rendre(groupes);
     } catch (e) {
-      if (e.name !== "AbortError" && my === seq) toastErr(e);
+      if (e.name === "AbortError" || my !== seq || ferme) return;
+      rendre(groupes);
+      toastErr(e);
     }
   };
-  const chercherBientot = plusTard(chercher, 220);
   if (!MaBiblio.titres) MaBiblio.charger().then(() => { if (!ferme) chercher(); }).catch(() => {});
 
+  const attendreEtLancer = async () => {
+    const my = seq;
+    if (champ.value.trim().length < 2 || !CT.tmdb) return;
+    await new Promise((r) => setTimeout(r, 230));   // la recherche part 220 ms après la frappe
+    await ext;
+    if (my === seq && !ferme && items.length) lancer(0);
+  };
   const lancer = async (i, ajout = false) => {
     const it = items[i];
     if (!it) return;
@@ -282,7 +304,7 @@ function ouvrirPalette(texte = "") {
     const b = e.target.closest(".pal-it");
     if (b && Number(b.dataset.i) !== sel) { sel = Number(b.dataset.i); majSel(); }
   });
-  champ.addEventListener("input", chercherBientot);
+  champ.addEventListener("input", chercher);
   champ.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -291,7 +313,8 @@ function ouvrirPalette(texte = "") {
       majSel();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      lancer(sel);
+      if (items.length) lancer(sel);
+      else attendreEtLancer();                     // rien chez toi : le premier résultat de TMDB
     }
   });
   champ.value = texte;

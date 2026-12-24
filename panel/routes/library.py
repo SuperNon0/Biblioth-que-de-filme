@@ -4,6 +4,7 @@ Le cœur de l'app : chercher un titre, l'ajouter, lister sa collection avec
 tris/filtres, changer le statut ou le favori, supprimer.
 """
 import json
+import logging
 import threading
 import time
 from datetime import date
@@ -19,6 +20,7 @@ from services import sync, undo
 from tmdb import TMDBError, canon_platform
 
 bp = Blueprint("library", __name__, url_prefix="/api")
+log = logging.getLogger("cinetheque.library")
 
 STATUTS = {"vu", "a_voir", "en_cours"}
 TRIS = {
@@ -72,14 +74,16 @@ def plateforme_incluse(plateformes, mes):
 def annotate_cards(rows):
     """Prépare des lignes de titres pour les cartes : genres décodés, « vu ×N »
     des films (nombre de visionnages), progression des séries, date du dernier
-    visionnage (``vu_le``, rangée « Vus récemment ») et badge de la plateforme
-    où le titre est inclus dans mes abonnements."""
+    visionnage (``vu_le``) et badge de la plateforme où le titre est inclus dans
+    mes abonnements."""
     out = [_row(r) for r in rows]
     film_ids = [r["id"] for r in out if r["type"] == "film"]
     vues = {}
     if film_ids:
         marks = ",".join("?" * len(film_ids))
-        for v in db.q(f"""SELECT titre_id, COUNT(*) AS n, MAX(cree) AS dernier
+        # Date du visionnage, pas celle de sa saisie : un film noté « vu le
+        # 3 mars » disait « Vu le » jour où on l'avait noté.
+        for v in db.q(f"""SELECT titre_id, COUNT(*) AS n, MAX(date) AS dernier
                           FROM visionnages WHERE titre_id IN ({marks})
                           GROUP BY titre_id""", film_ids):
             vues[v["titre_id"]] = v
@@ -90,7 +94,7 @@ def annotate_cards(rows):
             v = vues.get(row["id"]) or {}
             row["nb_vues"] = v.get("n", 0)
             if v.get("dernier"):
-                row["vu_le"] = time.strftime("%Y-%m-%d", time.localtime(v["dernier"]))
+                row["vu_le"] = v["dernier"]
     mes = mes_plateformes()
     if mes and out:
         ids = [r["id"] for r in out]
@@ -205,7 +209,8 @@ def annotate_library(items):
         return items
     lib = {(r["tmdb_id"], r["type"]): r for r in db.q(
         """SELECT id, tmdb_id, type, statut, date_ajout,
-                  (SELECT COUNT(*) FROM visionnages v WHERE v.titre_id = t.id) AS nb_vues
+                  favori, (SELECT COUNT(*) FROM visionnages v WHERE v.titre_id = t.id) AS nb_vues,
+                  (SELECT MAX(date) FROM visionnages v WHERE v.titre_id = t.id) AS vu_le
            FROM titres t WHERE tmdb_id IS NOT NULL AND compte_id = ?""",
         (auth.compte_courant_id(),))}
     for it in items:
@@ -215,6 +220,8 @@ def annotate_library(items):
             it["local_id"] = row["id"]
             it["nb_vues"] = row["nb_vues"]
             it["date_ajout"] = row["date_ajout"]
+            it["favori"] = bool(row["favori"])
+            it["vu_le"] = row["vu_le"]
     # Progression des séries (X/Y, prochain épisode, re-visionnage) sur TOUS les
     # écrans qui affichent des résultats TMDB (suggestions, découverte, similaires,
     # sagas, page acteur…), pour que le menu rapide montre « En cours » et
@@ -310,6 +317,8 @@ def add():
     lot = undo.Lot()
     existant = db.q1("SELECT id FROM titres WHERE compte_id = ? AND tmdb_id = ? AND type = ?",
                      (cid, tmdb_id, typ))
+    # L'affiche se télécharge dans upsert_titre : pas de « db.ensemble() » ici
+    # (la base resterait verrouillée pendant l'appel).
     if existant:
         lot.colonnes("titres", existant["id"], ["statut"])
     titre_id = sync.upsert_titre(detail, statut, cid)
@@ -324,10 +333,21 @@ def add():
     if typ == "serie":
         # Les épisodes (un appel TMDB par saison) se remplissent en arrière-plan
         # pour que l'ajout réponde instantanément, même pour les longues séries.
+        if existant and statut == "vu" and "statut" in data:
+            # Ses épisodes sont déjà là : marqués tout de suite, pour que
+            # « Annuler » sache les remettre comme avant.
+            with db.ensemble():
+                _mark_seen(titre_id, typ, lot)
         _sync_episodes_bg(tmdb, titre_id, tmdb_id, detail.get("saisons", []), statut)
     elif statut == "vu":
-        _mark_seen(titre_id, typ, lot if existant else None)
-    return jsonify(ok=True, id=titre_id, annuler=undo.enregistrer(lot, cid))
+        with db.ensemble():
+            _mark_seen(titre_id, typ, lot if existant else None)
+    return _reponse(titre_id, lot, id=titre_id)
+
+
+def _reponse(titre_id, lot, **plus):
+    from routes.titles import _fait   # import local : les deux modules se citent
+    return _fait(titre_id, lot, **plus)
 
 
 def _sync_episodes_bg(tmdb, titre_id, tmdb_id, saisons, statut):
@@ -354,6 +374,9 @@ def _sync_episodes_bg(tmdb, titre_id, tmdb_id, saisons, statut):
                 db.run("UPDATE titres SET statut='vu' WHERE id=?", (titre_id,))
         except TMDBError:
             pass  # les épisodes se compléteront à l'ouverture de la fiche
+        except Exception as exc:  # noqa: BLE001 - ex. ajout annulé pendant le remplissage
+            db.rollback_open()
+            log.warning("Épisodes de la série %s pas remplis : %s", titre_id, exc)
         finally:
             sync.done_syncing(titre_id)
 
@@ -376,31 +399,37 @@ def add_manual():
     except (TypeError, ValueError):
         return jsonify(error="Année et durée doivent être des nombres."), 400
     now = int(time.time())
-    titre_id = db.run(
-        """INSERT INTO titres (compte_id, type, titre, annee, resume, duree, statut,
-                               ajout_manuel, date_ajout, maj)
-           VALUES (?,?,?,?,?,?,?,1,?,?)""",
-        (auth.compte_courant_id(), typ, titre, annee, data.get("resume"),
-         duree, statut, now, now),
-    )
-    if typ == "film" and statut == "vu":
-        # Sans visionnage, un film « vu » ne compte pas dans les statistiques.
-        db.run("INSERT INTO visionnages (titre_id, date, cree) VALUES (?,?,?)",
-               (titre_id, None, now))
+    with db.ensemble():
+        titre_id = db.run(
+            """INSERT INTO titres (compte_id, type, titre, annee, resume, duree, statut,
+                                   ajout_manuel, date_ajout, maj)
+               VALUES (?,?,?,?,?,?,?,1,?,?)""",
+            (auth.compte_courant_id(), typ, titre, annee, data.get("resume"),
+             duree, statut, now, now),
+        )
+        if typ == "film" and statut == "vu":
+            # Sans visionnage, un film « vu » ne compte pas dans les statistiques.
+            db.run("INSERT INTO visionnages (titre_id, date, cree) VALUES (?,?,?)",
+                   (titre_id, None, now))
     return jsonify(ok=True, id=titre_id)
+
+
+def carte(titre_id):
+    """Carte à jour d'un titre du compte (None s'il n'y est pas), avec ses
+    plateformes pour la ligne « Où regarder » du menu rapide."""
+    row = db.q1(f"SELECT {carte_cols()}, plateformes FROM titres WHERE id = ? AND compte_id = ?",
+                (titre_id, auth.compte_courant_id()))
+    return annotate_cards([row])[0] if row else None
 
 
 @bp.get("/library/<int:titre_id>")
 @auth.login_required
 def card(titre_id):
-    """Carte à jour d'un seul titre (statut, progression, prochain épisode) :
-    l'affiche se redessine sur place après un marquage ou un « Annuler ». Avec
-    ses plateformes, pour la ligne « Où regarder » du menu rapide."""
-    row = db.q1(f"SELECT {carte_cols()}, plateformes FROM titres WHERE id = ? AND compte_id = ?",
-                (titre_id, auth.compte_courant_id()))
-    if not row:
+    """Carte à jour d'un seul titre (statut, progression, prochain épisode)."""
+    t = carte(titre_id)
+    if not t:
         return jsonify(error="Titre introuvable."), 404
-    return jsonify(titre=annotate_cards([row])[0])
+    return jsonify(titre=t)
 
 
 @bp.patch("/library/<int:titre_id>")
@@ -415,26 +444,27 @@ def update(titre_id):
     if "statut" in data and data["statut"] not in STATUTS:
         return jsonify(error="Statut invalide (a_voir, en_cours ou vu)."), 400
     lot = undo.Lot()
-    lot.colonnes("titres", titre_id, ["statut", "favori"])
-    if "statut" in data:
-        db.run("UPDATE titres SET statut = ? WHERE id = ? AND compte_id = ?",
-               (data["statut"], titre_id, cid))
-        if data["statut"] == "vu":
-            _mark_seen(titre_id, row["type"], lot)
-    if "favori" in data:
-        db.run("UPDATE titres SET favori = ? WHERE id = ? AND compte_id = ?",
-               (1 if data["favori"] else 0, titre_id, cid))
-        if not data["favori"]:
-            # Ancien ajout manuel dans « Favoris » : le titre y restait affiché
-            # alors que le cœur était décoché.
-            lot.supprime("liste_items", db.q(
-                "SELECT * FROM liste_items WHERE titre_id = ? AND liste_id IN "
-                "(SELECT id FROM listes WHERE compte_id = ? AND systeme = 'favoris')",
-                (titre_id, cid)))
-            db.run("DELETE FROM liste_items WHERE titre_id = ? AND liste_id IN "
-                   "(SELECT id FROM listes WHERE compte_id = ? AND systeme = 'favoris')",
-                   (titre_id, cid))
-    return jsonify(ok=True, annuler=undo.enregistrer(lot, cid))
+    with db.ensemble():
+        lot.colonnes("titres", titre_id, ["statut", "favori"])
+        if "statut" in data:
+            db.run("UPDATE titres SET statut = ? WHERE id = ? AND compte_id = ?",
+                   (data["statut"], titre_id, cid))
+            if data["statut"] == "vu":
+                _mark_seen(titre_id, row["type"], lot)
+        if "favori" in data:
+            db.run("UPDATE titres SET favori = ? WHERE id = ? AND compte_id = ?",
+                   (1 if data["favori"] else 0, titre_id, cid))
+            if not data["favori"]:
+                # Ancien ajout manuel dans « Favoris » : le titre y restait affiché
+                # alors que le cœur était décoché.
+                lot.supprime("liste_items", db.q(
+                    "SELECT * FROM liste_items WHERE titre_id = ? AND liste_id IN "
+                    "(SELECT id FROM listes WHERE compte_id = ? AND systeme = 'favoris')",
+                    (titre_id, cid)))
+                db.run("DELETE FROM liste_items WHERE titre_id = ? AND liste_id IN "
+                       "(SELECT id FROM listes WHERE compte_id = ? AND systeme = 'favoris')",
+                       (titre_id, cid))
+    return _reponse(titre_id, lot)
 
 
 @bp.delete("/library/<int:titre_id>")
@@ -445,21 +475,88 @@ def delete(titre_id):
     if not row:
         return jsonify(error="Titre introuvable."), 404
     lot = undo.Lot()
+    with db.ensemble():
+        _retirer(titre_id, row["titre"], lot)
+    return jsonify(ok=True, annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+
+
+def _retirer(titre_id, nom, lot):
     lot.titre_complet(titre_id)
     db.run("DELETE FROM titres WHERE id = ? AND compte_id = ?",
            (titre_id, auth.compte_courant_id()))
-    db.audit("supprimer_titre", acteur=auth.acteur(), cible=row["titre"])
-    return jsonify(ok=True, annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+    db.audit("supprimer_titre", acteur=auth.acteur(), cible=nom)
+
+
+LOT_MAX = 2000
+
+
+@bp.post("/library/lot")
+@auth.login_required
+def lot_titres():
+    """La même action pour plusieurs titres choisis (sélection multiple), en une
+    requête et avec un seul « Annuler » :
+
+    - ``vu`` : films et séries pas encore vus (pas de revisionnage en lot) ;
+    - ``retirer`` : les retire de la bibliothèque ;
+    - ``liste`` : les range dans la liste ``liste_id``.
+    Renvoie ``touches`` et les cartes à jour (``titres``)."""
+    from routes import lists as lists_mod, titles as titles_mod
+    data = request.get_json(silent=True) or {}
+    action, ids = data.get("action"), data.get("ids")
+    if action not in ("vu", "retirer", "liste"):
+        return jsonify(error="Action inconnue."), 400
+    if not isinstance(ids, list) or not ids or len(ids) > LOT_MAX \
+            or not all(isinstance(i, int) for i in ids):
+        return jsonify(error="Aucun titre choisi."), 400
+    cid = auth.compte_courant_id()
+    marks = ",".join("?" * len(ids))
+    rows = {r["id"]: r for r in db.q(
+        f"SELECT id, type, titre, statut FROM titres WHERE compte_id = ? AND id IN ({marks})",
+        [cid, *ids])}
+    lot, touches = undo.Lot(), 0
+    if action == "liste":
+        liste = lists_mod.liste_du_compte(data.get("liste_id"))
+        if not liste:
+            return jsonify(error="Liste introuvable."), 404
+    with db.ensemble():
+        for i in dict.fromkeys(ids):
+            row = rows.get(i)
+            if not row:
+                continue
+            if action == "retirer":
+                _retirer(i, row["titre"], lot)
+            elif action == "liste":
+                if not lists_mod.ranger(liste, i, lot):
+                    continue
+            elif row["statut"] == "vu":
+                continue
+            elif row["type"] == "serie":
+                eps = [e for e in titles_mod._episodes_serie(i) if e["diffuse"]]
+                if not eps or not titles_mod.marquer_groupe(i, eps, "seen", lot):
+                    continue
+            else:
+                lot.colonnes("titres", i, ["statut"])
+                db.run("UPDATE titres SET statut = 'vu' WHERE id = ?", (i,))
+                _mark_seen(i, "film", lot)
+            touches += 1
+    cartes = [] if action == "retirer" else annotate_cards(db.q(
+        f"SELECT {carte_cols()} FROM titres WHERE compte_id = ? AND id IN ({marks})", [cid, *ids]))
+    return jsonify(ok=True, touches=touches, titres=cartes,
+                   annuler=undo.enregistrer(lot, cid))
 
 
 @bp.post("/undo")
 @auth.login_required
 def annuler():
-    """Annule la dernière action désignée par son jeton (« Annuler », 5 s)."""
-    jeton = str((request.get_json(silent=True) or {}).get("jeton") or "")
+    """Annule la dernière action désignée par son jeton (« Annuler », 5 s).
+    ``titre_id`` + ``?etat=…`` : renvoie aussi l'état retrouvé de ce titre."""
+    from routes.titles import etat_titre
+    data = request.get_json(silent=True) or {}
+    jeton = str(data.get("jeton") or "")
     if not jeton or not undo.annuler(jeton, auth.compte_courant_id()):
         return jsonify(error="Trop tard pour annuler cette action."), 410
-    return jsonify(ok=True)
+    etat = etat_titre(data["titre_id"]) if isinstance(data.get("titre_id"), int) else None
+    return jsonify(ok=True, **({"etat": etat} if etat else {}))
 
 
 @bp.get("/to-add")

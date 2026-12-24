@@ -1,5 +1,28 @@
 [
   {
+    "version": "31.2.0",
+    "date": "2026-12-24",
+    "titre": "Ciné plus rapide",
+    "points": [
+      "Marquer une saison ou « jusqu'ici » répond tout de suite, même sur une longue série : avant, chaque épisode attendait son tour sur le disque du serveur.",
+      "Cocher un épisode se voit aussitôt, et les affiches ne clignotent plus après une action.",
+      "L'accueil s'ouvre plus vite : « Reprendre » arrive en premier, et les suggestions ne changent plus sous ton doigt. Elles se renouvellent au bout de 30 minutes, ou avec le bouton ↻.",
+      "« Chercher un titre » montre ta bibliothèque dès la première lettre, puis TMDB.",
+      "Une fiche déjà ouverte se rouvre sans attendre, et une série de plus de mille épisodes s'ouvre comme les autres.",
+      "Marquer, ranger ou retirer plusieurs titres se fait en une fois, avec un seul « Annuler ». Retirer une ligne du journal s'annule aussi.",
+      "Paramètres → Affichage propose aussi les rangées par statut pour la Bibliothèque."
+    ],
+    "corrections": [
+      "Un film noté « vu un autre jour » garde la bonne date partout (avant, c'était celle de la saisie).",
+      "« Annuler » dans une fiche remet aussi la fiche à jour (cœur, à voir).",
+      "Série pas encore ajoutée : les épisodes de la première saison s'affichent sans devoir refermer puis rouvrir la saison.",
+      "Au hasard et « Plus récents » ne proposent plus de titres pas encore sortis ; Découvrir n'affiche plus deux fois le même titre.",
+      "Le journal ne saute plus de lignes avec « Voir plus ancien ».",
+      "Durées écrites en français : « 4 mois », « 1,5 an ».",
+      "Connexion expirée : la page propose de se reconnecter au lieu de rester bloquée."
+    ]
+  },
+  {
     "version": "31.1.0",
     "date": "2026-12-21",
     "titre": "La barre vient de la Passerelle",

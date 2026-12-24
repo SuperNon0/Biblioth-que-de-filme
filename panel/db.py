@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -139,6 +140,8 @@ CREATE INDEX IF NOT EXISTS idx_titres_type    ON titres(type);
 CREATE INDEX IF NOT EXISTS idx_episodes_titre ON episodes(titre_id);
 CREATE INDEX IF NOT EXISTS idx_vision_titre   ON visionnages(titre_id);
 CREATE INDEX IF NOT EXISTS idx_journal_cree   ON journal(cree);
+CREATE INDEX IF NOT EXISTS idx_journal_titre  ON journal(titre_id);
+CREATE INDEX IF NOT EXISTS idx_items_titre    ON liste_items(titre_id);
 """
 
 _local = threading.local()
@@ -168,6 +171,9 @@ SYSTEM_LISTS = (("a_voir", "À voir plus tard"), ("favoris", "Favoris"))
 def ensure_system_lists(compte_id):
     """Crée les listes système (« À voir », « Favoris ») d'un compte si absentes."""
     conn = connect()
+    if conn.execute("SELECT COUNT(*) FROM listes WHERE compte_id = ? AND systeme IS NOT NULL",
+                    (compte_id,)).fetchone()[0] >= len(SYSTEM_LISTS):
+        return   # déjà là : ouvrir une page n'écrit rien dans la base
     now = int(time.time())
     for systeme, nom in SYSTEM_LISTS:
         conn.execute(
@@ -387,6 +393,11 @@ def connect():
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
+        # Avec le journal WAL, NORMAL ne force plus le disque à chaque écriture
+        # (0,1 à 0,3 s à chaque fois sur un serveur chargé) : la base reste
+        # saine après une coupure de courant, seule la toute dernière seconde
+        # d'écritures peut manquer.
+        conn.execute("PRAGMA synchronous = NORMAL")
         _local.conn = conn
     return conn
 
@@ -409,6 +420,8 @@ def _ecrire(sql, params):
     annulée : sinon la connexion (propre au thread) garde le verrou d'écriture
     et bloque toute la base — des heures pour le thread du planificateur."""
     conn = connect()
+    if getattr(_local, "groupe", 0):       # dans « with db.ensemble() » : un seul
+        return conn.execute(sql, params)   # enregistrement, à la fin du bloc
     try:
         cur = conn.execute(sql, params)
         conn.commit()
@@ -416,6 +429,29 @@ def _ecrire(sql, params):
         conn.rollback()
         raise
     return cur
+
+
+@contextmanager
+def ensemble():
+    """Plusieurs écritures enregistrées d'un coup : tout, ou rien si l'une échoue.
+
+    Marquer 30 épisodes faisait 60 enregistrements sur le disque (un par
+    ``run``) ; ici, un seul. Les blocs s'imbriquent : c'est le plus extérieur
+    qui enregistre. Ne pas y faire d'appel réseau (la base reste verrouillée en
+    écriture jusqu'à la fin du bloc)."""
+    conn = connect()
+    if getattr(_local, "groupe", 0):
+        yield
+        return
+    _local.groupe = 1
+    try:
+        yield
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        _local.groupe = 0
 
 
 def run(sql, params=()):
@@ -431,6 +467,7 @@ def run_n(sql, params=()):
 def rollback_open():
     """Annule une transaction restée ouverte sur la connexion du thread (filet
     de sécurité en fin de requête et entre deux cycles du planificateur)."""
+    _local.groupe = 0
     conn = getattr(_local, "conn", None)
     if conn is not None and conn.in_transaction:
         conn.rollback()

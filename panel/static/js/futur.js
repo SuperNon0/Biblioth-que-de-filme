@@ -7,7 +7,7 @@
 
 BULLES.futur = {
   t: "Alertes de sortie",
-  d: "Touche la cloche d'un film : le jour de sa sortie, une notification part sur Discord (si elle est réglée dans Paramètres → Discord). Le film rejoint aussi « À voir plus tard ». Un second toucher retire l'alerte.",
+  d: "Touche la cloche d'un film : le jour de sa sortie, une notification part vers BotPanel (réglable dans Paramètres → BotPanel). Le film rejoint aussi « À voir plus tard ». Un second toucher retire l'alerte.",
 };
 
 const Futur = { items: null, filtre: "tout", _quand: 0, _req: 0 };
@@ -71,11 +71,11 @@ function rendreFutur() {
     if (!jours.has(jour)) jours.set(jour, []);
     jours.get(jour).push(t);
   }
-  box.innerHTML = [...semaines].map(([lundi, jours]) => `<section class="ag-sem" aria-label="${esc(nomSemaine(lundi))}">
+  majHtml(box, [...semaines].map(([lundi, jours]) => `<section class="ag-sem" data-cle="${lundi}" aria-label="${esc(nomSemaine(lundi))}">
       <div class="lbl-mono">${esc(nomSemaine(lundi))}</div>
       ${[...jours].map(([jour, films]) => `<h2 class="ag-j"><b>${esc(fmtJour(jour))}</b><span>${esc(dans(joursJusqua(jour)))}</span></h2>
         ${films.map(htmlItemAgenda).join("")}`).join("")}
-    </section>`).join("");
+    </section>`).join(""));
 }
 
 async function chargerFutur({ forcer = false } = {}) {
@@ -91,7 +91,7 @@ async function chargerFutur({ forcer = false } = {}) {
   try {
     const { results = [] } = await api("/api/upcoming");
     if (my !== Futur._req) return;
-    if (!CT.imp) cacheSet("futur", { t: Date.now(), items: results });
+    cacheSet("futur", { t: Date.now(), items: results });
     const premier = !Futur._quand;
     Futur.items = results.map(retenir);
     Futur._quand = Date.now();
@@ -105,20 +105,14 @@ async function chargerFutur({ forcer = false } = {}) {
 }
 
 /* Une alerte posée ici ou ailleurs (accueil, fiche) : la ligne suit. */
-function majAgenda() {
+document.addEventListener("ct:titre", (e) => {
+  if (!Futur.items) return;
+  const d = e.detail || {};
   for (const el of $$("#fut-agenda .ag-it[data-k]")) {
     const t = TITRES.get(el.dataset.k);
-    if (!t) continue;
-    const tmp = document.createElement("div");
-    tmp.innerHTML = htmlItemAgenda(t);
-    const neuf = tmp.firstElementChild;
-    neuf.dataset.k = el.dataset.k;          // garde la clé connue du registre
-    const focus = document.activeElement === el || el.contains(document.activeElement);
-    el.replaceWith(neuf);
-    if (focus) (neuf.querySelector("[data-cloche-f]") || neuf).focus({ preventScroll: true });
+    if (t && (!d.titre || memeTitre(t, d.titre))) majElement(el, htmlItemAgenda(t));
   }
-}
-document.addEventListener("ct:titre", () => { if (Futur.items) majAgenda(); });
+});
 
 $("#fut-filtre")?.addEventListener("click", (e) => {
   const b = e.target.closest("[data-f]");

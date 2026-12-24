@@ -20,6 +20,7 @@ Les secrets sont lus dans /etc/cinetheque/.env (voir .env.example). En
 développement, sans config déployée, l'app tourne avec une base locale dans
 ./.data/ (PASSERELLE_CLE vide + PASSERELLE_DEV_EMAIL pour être reconnu).
 """
+import gzip
 import hashlib
 import mimetypes
 import os
@@ -52,6 +53,53 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 # /api/mcp/oauth/autoriser n'y est pas : c'est le formulaire « Autoriser » de la
 # personne, posté depuis la même origine (garde normale).
 _SANS_CSRF_EXACT = ("/api/mcp", "/api/mcp/oauth/inscription", "/api/mcp/oauth/jeton")
+
+
+# Réponses en texte (pages, JSON, CSS, JS, icônes) : envoyées compressées, soit
+# quatre à six fois moins à faire partir du serveur. Images et polices le sont déjà.
+_COMPRESSIBLES = ("text/", "application/json", "application/javascript",
+                  "application/manifest+json", "image/svg+xml")
+_COMPRESSER_DES = 1024          # octets : en dessous, rien à gagner
+_COMPRESSES_MAX = 80            # fichiers gardés compressés en mémoire
+_compresses = {}
+
+
+def compresser(resp):
+    """Compresse une réponse en gzip quand le navigateur l'accepte.
+
+    Les fichiers (CSS, JS…) sont gardés compressés en mémoire, repérés par leur
+    ETag ; le reste est compressé à la volée. L'ETag devient « faible » : le
+    contenu est le même, pas les octets envoyés."""
+    if resp.status_code != 200 or resp.headers.get("Content-Encoding") \
+            or not (resp.mimetype or "").startswith(_COMPRESSIBLES) \
+            or (resp.is_streamed and not resp.direct_passthrough):
+        return resp
+    resp.vary.add("Accept-Encoding")
+    if request.accept_encodings.quality("gzip") <= 0 or "Range" in request.headers \
+            or (resp.content_length or _COMPRESSER_DES) < _COMPRESSER_DES:
+        return resp
+    fichier = resp.direct_passthrough
+    etag = resp.get_etag()[0]
+    cle = (request.path, etag) if fichier and etag else None
+    corps = _compresses.get(cle) if cle else None
+    if corps is None:
+        resp.direct_passthrough = False
+        brut = resp.get_data()
+        if len(brut) < _COMPRESSER_DES:
+            return resp
+        corps = gzip.compress(brut, 9 if cle else 5, mtime=0)
+        if cle:
+            while len(_compresses) >= _COMPRESSES_MAX:
+                _compresses.pop(next(iter(_compresses)), None)
+            _compresses[cle] = corps
+    else:
+        resp.close()                 # le fichier ouvert par send_file ne sert pas
+        resp.direct_passthrough = False
+    resp.set_data(corps)
+    resp.headers["Content-Encoding"] = "gzip"
+    if etag:
+        resp.set_etag(etag, weak=True)
+    return resp
 
 
 def empreintes(dossier):
@@ -179,7 +227,7 @@ def create_app():
         elif resp.mimetype == "text/html":
             resp.headers.setdefault("Cache-Control", "no-cache")
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        return resp
+        return compresser(resp)
 
     # Planificateur de notifications (nouveaux épisodes, sorties) en arrière-plan.
     if os.environ.get("CINE_SANS_PLANIFICATEUR") != "1":

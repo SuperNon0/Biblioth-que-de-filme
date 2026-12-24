@@ -4,7 +4,8 @@ import re
 from flask import Blueprint, jsonify, request
 
 import auth
-from services import statistics
+import db
+from services import statistics, undo
 
 bp = Blueprint("stats", __name__, url_prefix="/api")
 
@@ -23,12 +24,18 @@ def journal():
 
     Chaque épisode porte sa saison, son numéro et sa durée, chaque film sa
     durée : le journal se regroupe en séances (« Silo · S1 · É1 → É4 ·
-    4 épisodes · 3 h 49 »). ``avant`` (horodatage) donne la page suivante."""
-    import db
+    4 épisodes · 3 h 49 »). ``avant`` (horodatage) et ``avant_id`` (dernière
+    ligne reçue) donnent la page suivante."""
     limite = min(max(request.args.get("limite", 300, type=int), 1), 1000)
     avant = request.args.get("avant", type=int)
+    avant_id = request.args.get("avant_id", type=int)
     cond, params = "t.compte_id = ?", [auth.compte_courant_id()]
-    if avant:
+    if avant and avant_id:
+        # Plusieurs épisodes marqués d'un coup portent la même seconde : sans
+        # l'id, ceux restés de l'autre côté de la page disparaissaient.
+        cond += " AND (j.cree < ? OR (j.cree = ? AND j.id < ?))"
+        params += [avant, avant, avant_id]
+    elif avant:
         cond += " AND j.cree < ?"
         params.append(avant)
     events = db.q(
@@ -63,9 +70,34 @@ def journal():
 @auth.login_required
 def del_journal(event_id):
     """Supprime une entrée du journal (correction), sans toucher aux compteurs."""
-    import db
-    if not db.run_n("DELETE FROM journal WHERE id = ? AND titre_id IN "
-                    "(SELECT id FROM titres WHERE compte_id = ?)",
-                    (event_id, auth.compte_courant_id())):
+    if not _retirer_du_journal([event_id]):
         return jsonify(error="Entrée introuvable."), 404
     return jsonify(ok=True)
+
+
+@bp.post("/journal/retirer")
+@auth.login_required
+def del_journal_lot():
+    """Retire plusieurs lignes du journal d'un coup (une séance), avec « Annuler »."""
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 2000 \
+            or not all(isinstance(i, int) for i in ids):
+        return jsonify(error="Aucune ligne choisie."), 400
+    lot = undo.Lot()
+    n = _retirer_du_journal(ids, lot)
+    if not n:
+        return jsonify(error="Entrée introuvable."), 404
+    return jsonify(ok=True, touches=n, annuler=undo.enregistrer(lot, auth.compte_courant_id()))
+
+
+def _retirer_du_journal(ids, lot=None):
+    """Supprime les lignes données, si elles sont à ce compte ; renvoie leur nombre."""
+    marks = ",".join("?" * len(ids))
+    rows = db.q(f"SELECT j.* FROM journal j JOIN titres t ON t.id = j.titre_id "
+                f"WHERE t.compte_id = ? AND j.id IN ({marks})", [auth.compte_courant_id(), *ids])
+    if lot:
+        lot.supprime("journal", rows)
+    with db.ensemble():
+        for r in rows:
+            db.run("DELETE FROM journal WHERE id = ?", (r["id"],))
+    return len(rows)

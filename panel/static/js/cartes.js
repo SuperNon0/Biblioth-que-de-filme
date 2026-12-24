@@ -36,11 +36,15 @@ function retenir(it) {
   const n = normTitre(it);
   const k = cleDe(n);
   const deja = TITRES.get(k);
+  if (deja === it) return it;
   if (deja) {
-    // Un résultat TMDB ne dit rien du cœur ni de la plateforme incluse :
-    // on garde ce que la bibliothèque en savait.
-    if (it.favori === undefined) delete n.favori;
-    if (it.dispo === undefined) delete n.dispo;
+    // Un résultat TMDB (local_id) ne dit pas tout d'un titre de ma
+    // bibliothèque (plateforme incluse…) : ce qu'il ignore est gardé.
+    if (n.lid && it.local_id !== undefined) {
+      for (const c of Object.keys(ETAT_LOCAL)) if (c !== "lid" && it[c] === undefined) delete n[c];
+      // Son affiche et ses infos aussi : pas d'image à recharger pour rien.
+      for (const c of INFOS_TITRE) if (deja[c] !== undefined && c !== "alerte" && c !== "personnage") delete n[c];
+    }
     Object.assign(deja, n);
     return deja;
   }
@@ -158,39 +162,66 @@ function htmlLigne(t) {
 
 /* Redessine sur place toutes les affiches (et lignes) d'un même titre. */
 function majCartes(t) {
+  const copier = (e) => {
+    if (e === t) return;
+    for (const c of Object.keys(ETAT_LOCAL)) e[c] = t[c];
+    if (t.alerte !== undefined) e.alerte = t.alerte;
+  };
+  // Le même titre peut être connu sous deux clés (« t… » trouvé sur TMDB
+  // avant d'être ajouté, « l… » dans ma bibliothèque) : même état pour les deux.
+  for (const k of [t.lid && "l" + t.lid, t.tmdb_id && cleDe({ ...t, lid: null })]) {
+    if (!k) continue;
+    const e = TITRES.get(k);
+    if (!e) TITRES.set(k, t);
+    else if (memeTitre(e, t)) copier(e);
+  }
   for (const el of $$(".po[data-k], .lt[data-k]")) {
     const e = TITRES.get(el.dataset.k);
     if (!e || !memeTitre(e, t)) continue;
-    if (e !== t) for (const k of Object.keys(ETAT_LOCAL)) e[k] = t[k];
-    if (t.alerte !== undefined) e.alerte = t.alerte;
-    // Ajouté ou retiré : la clé change (« t… » ↔ « l… ») ; on l'inscrit.
-    const k = cleDe(e);
-    if (!TITRES.get(k)) TITRES.set(k, e);
-    const tmp = document.createElement("div");
-    tmp.innerHTML = el.classList.contains("lt") ? htmlLigne(e) : htmlCarte(e, { cloche: el.dataset.o === "c" });
-    const neuf = tmp.firstElementChild;
-    if (el.classList.contains("choisi")) neuf.classList.add("choisi");
-    const focus = document.activeElement === el;
-    el.replaceWith(neuf);
-    if (focus) neuf.focus({ preventScroll: true });
+    copier(e);
+    const choisi = el.classList.contains("choisi");
+    majElement(el, el.classList.contains("lt") ? htmlLigne(e) : htmlCarte(e, { cloche: el.dataset.o === "c" }));
+    if (choisi) el.classList.add("choisi");
   }
 }
 
-/* Recharge l'état local d'un titre depuis le serveur (après un marquage ou un
-   « Annuler »), redessine ses affiches et prévient les pages concernées. */
-async function actualiserTitre(t, { signal = true } = {}) {
-  if (t.lid) {
+/* Pose sur un titre l'état renvoyé par le serveur : sa carte complète, ou null
+   s'il n'est plus dans la bibliothèque. */
+function poserEtat(t, titre) {
+  if (!titre) { Object.assign(t, ETAT_LOCAL); return; }
+  const n = normTitre(titre);
+  for (const c of Object.keys(ETAT_LOCAL)) t[c] = n[c];
+  // Ajouté depuis TMDB : ses infos sont complétées, l'affiche montrée reste.
+  for (const c of INFOS_TITRE) {
+    if (n[c] !== undefined && (t[c] === undefined || t[c] === null || c === "genres")) t[c] = n[c];
+  }
+}
+
+/* Met à jour un titre après un marquage ou un « Annuler », redessine ses
+   affiches et prévient les pages concernées. L'état vient de la réponse de
+   l'action (etat = {titre, …}) ; sans lui, il est relu sur le serveur. */
+async function actualiserTitre(t, { signal = true, etat = null, par = null } = {}) {
+  const lid = t.lid;
+  const rang = () => [t.lid, t.statut, t.favori].join();
+  const avant = rang();
+  if (etat) poserEtat(t, etat.titre);
+  else if (t.lid) {
     try {
-      const { titre } = await api(`/api/library/${t.lid}`);
-      const n = normTitre(titre);
-      for (const k of Object.keys(ETAT_LOCAL)) t[k] = n[k];
+      poserEtat(t, (await api(`/api/library/${t.lid}`)).titre);
     } catch (e) {
       if (!/introuvable/i.test(e.message)) throw e;
-      Object.assign(t, ETAT_LOCAL);       // retiré de la bibliothèque
+      poserEtat(t, null);       // retiré de la bibliothèque
     }
   }
   majCartes(t);
-  if (signal) signaler("titre", { lid: t.lid, tmdb_id: t.tmdb_id, type: t.type });
+  if (signal) {
+    signaler("titre", {
+      titre: t, lid: t.lid || lid, tmdb_id: t.tmdb_id, type: t.type, retire: !t.lid, etat, par,
+      // Statut, cœur ou présence changés, pas seulement un épisode de plus :
+      // les listes et leurs nombres sont à revoir.
+      classement: rang() !== avant,
+    });
+  }
   return t;
 }
 
@@ -224,20 +255,22 @@ function htmlRangee(titre, items, { cle = "", cloche = false, lien = "" } = {}) 
   return `<section class="rang"${cle ? ` data-cle="${esc(cle)}"` : ""}>
     <div class="sec-h"><h2 class="sec-t">${esc(titre)}</h2>${lien}</div>
     <div class="rangee">
-      <button type="button" class="fl g cache" data-fl="-1" aria-label="Précédents" tabindex="-1">${ic("chevl")}</button>
+      <button type="button" class="fl g cache" data-fl="-1" data-fige aria-label="Précédents" tabindex="-1">${ic("chevl")}</button>
       <div class="bande">${htmlCartes(items, { cloche })}</div>
-      <button type="button" class="fl d" data-fl="1" aria-label="Suivants" tabindex="-1">${ic("chev")}</button>
+      <button type="button" class="fl d" data-fl="1" data-fige aria-label="Suivants" tabindex="-1">${ic("chev")}</button>
     </div></section>`;
 }
-/* Flèches : masquées en butée. */
-function majFleches(bande) {
-  const r = bande.closest(".rangee");
-  if (!r) return;
-  const max = bande.scrollWidth - bande.clientWidth;
-  r.querySelector(".fl.g")?.classList.toggle("cache", bande.scrollLeft <= 2);
-  r.querySelector(".fl.d")?.classList.toggle("cache", bande.scrollLeft >= max - 2);
+/* Flèches (à la souris seulement) : masquées en butée. Tout est mesuré avant
+   d'être changé : la page est mise en forme une fois, pas une fois par rangée. */
+function majFleches(bandes) {
+  if (!pointeurFin()) return;
+  const mesures = bandes.map((b) => [b.closest(".rangee"), b.scrollLeft, b.scrollWidth - b.clientWidth]);
+  for (const [r, x, max] of mesures) {
+    r?.querySelector(".fl.g")?.classList.toggle("cache", x <= 2);
+    r?.querySelector(".fl.d")?.classList.toggle("cache", x >= max - 2);
+  }
 }
-const majToutesFleches = (racine = document) => $$(".rangee .bande", racine).forEach(majFleches);
+const majToutesFleches = (racine = document) => majFleches($$(".rangee .bande", racine));
 
 document.addEventListener("click", (e) => {
   const fl = e.target.closest(".rangee .fl");
@@ -246,7 +279,7 @@ document.addEventListener("click", (e) => {
   bande.scrollBy({ left: Number(fl.dataset.fl) * bande.clientWidth * 0.85, behavior: "smooth" });
 });
 document.addEventListener("scroll", plusTard((e) => {
-  if (e.target && e.target.classList && e.target.classList.contains("bande")) majFleches(e.target);
+  if (e.target && e.target.classList && e.target.classList.contains("bande")) majFleches([e.target]);
 }, 80), { capture: true, passive: true });
 /* Molette verticale → défilement horizontal d'une rangée, tant qu'elle peut
    avancer dans ce sens ; en butée, la page défile normalement. */
@@ -263,7 +296,8 @@ addEventListener("resize", plusTard(() => majToutesFleches(), 150));
 /* ---------------------------------------------------- ma bibliothèque */
 /* Tous mes titres, chargés une fois puis gardés : filtres instantanés de la
    Bibliothèque (B1, B5), palette « Chercher un titre » (N3), nombre de titres de la barre.
-   Un marquage la rend « périmée » : elle se recharge à la prochaine lecture. */
+   Un marquage la met à jour sur place ; un import la rend « périmée » : elle se
+   recharge à la prochaine lecture. */
 const MaBiblio = {
   titres: null,
   _p: null,
@@ -274,6 +308,11 @@ const MaBiblio = {
     const p = api("/api/library?tri=ajout").then(({ titres }) => {
       if (this._p !== p) return this.titres;          // une lecture plus récente a pris la main
       this.titres = (titres || []).map(retenir);
+      // Les affiches venues de TMDB (accueil en cache…) prennent le même état.
+      for (const t of this.titres) {
+        const e = t.tmdb_id && TITRES.get(cleDe({ ...t, lid: null }));
+        if (e && e !== t) for (const c of Object.keys(ETAT_LOCAL)) e[c] = t[c];
+      }
       majPastilleBiblio();
       signaler("biblio");
       return this.titres;
@@ -283,8 +322,22 @@ const MaBiblio = {
     return p;
   },
   perimer() { this._perimee = true; },
+  /* Un titre ajouté, retiré ou marqué ailleurs : la liste suit, sans relecture. */
+  suivre(t) {
+    if (!this.titres) { if (this._p) this._perimee = true; return; }   // lecture en route, peut-être déjà dépassée
+    const i = this.titres.findIndex((x) => memeTitre(x, t));
+    if (t.lid && i < 0) this.titres.unshift(t);
+    else if (!t.lid && i >= 0) this.titres.splice(i, 1);
+    else return;
+    majPastilleBiblio();
+  },
 };
-document.addEventListener("ct:titre", () => MaBiblio.perimer());
+document.addEventListener("ct:titre", (e) => {
+  const d = e.detail || {};
+  if (d.titres) d.titres.forEach((t) => MaBiblio.suivre(t));     // action groupée
+  else if (d.titre) MaBiblio.suivre(d.titre);
+  else MaBiblio.perimer();
+});
 
 /* Le nombre de titres à côté de « Bibliothèque », dans la barre commune du hub :
    sur ordinateur seulement (Noë ne le veut pas sur l'onglet du téléphone). */

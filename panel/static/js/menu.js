@@ -39,26 +39,29 @@ async function attendreEpisodes(lid) {
   for (let i = 0; i < 20; i++) {
     const d = await api(`/api/title/${lid}`);
     if (!d.sync_pending && (d.saisons || []).length) return d;
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, i < 4 ? 500 : 1000));
   }
   throw new Error("Les épisodes de cette série arrivent encore : réessaie dans un instant.");
 }
 
-const apresAnnuler = (t) => () => actualiserTitre(t).catch(() => {});
-
 /* ------------------------------------------------- actions sur un titre */
+/* Chaque action demande l'état du titre avec sa réponse (?etat=fiche) : les
+   affiches, la fiche et les pages se mettent à jour sans autre lecture. */
+const ajouterTitre = (t, statut) => api("/api/library?etat=fiche",
+  { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut } });
+async function finirAction(t, r, message) {
+  if (r.id) t.lid = r.id;
+  toast(message, { annuler: r.annuler, titre: t });
+  await actualiserTitre(t, { etat: r.etat });
+  return true;
+}
+
 const Actions = {
   async aVoir(t) {
     if (t.lid && t.statut === "a_voir") { toast("Déjà dans « À voir plus tard »"); return false; }
-    let r;
-    if (t.lid) r = await api(`/api/library/${t.lid}`, { method: "PATCH", body: { statut: "a_voir" } });
-    else {
-      r = await api("/api/library", { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut: "a_voir" } });
-      t.lid = r.id;
-    }
-    toast("Ajouté à « À voir plus tard »", { annuler: r.annuler, apres: apresAnnuler(t) });
-    await actualiserTitre(t);
-    return true;
+    const r = t.lid ? await api(`/api/library/${t.lid}?etat=fiche`, { method: "PATCH", body: { statut: "a_voir" } })
+      : await ajouterTitre(t, "a_voir");
+    return finirAction(t, r, "Ajouté à « À voir plus tard »");
   },
 
   async vu(t) {
@@ -68,70 +71,59 @@ const Actions = {
         toast("Série déjà vue : « J'ai revu » est dans sa fiche, onglet Épisodes.");
         return false;
       }
-      if (t.lid) r = await api(`/api/title/${t.lid}/mark`, { method: "POST", body: { action: "seen" } });
-      else { r = await api("/api/library", { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut: "vu" } }); t.lid = r.id; }
+      r = t.lid ? await api(`/api/title/${t.lid}/mark?etat=fiche`, { method: "POST", body: { action: "seen" } })
+        : await ajouterTitre(t, "vu");
       msg = "Série marquée vue";
     } else if (t.lid) {
       const avant = dejaVu(t);
-      r = await api(`/api/title/${t.lid}/watch`, { method: "POST", body: {} });
+      r = await api(`/api/title/${t.lid}/watch?etat=fiche`, { method: "POST", body: {} });
       msg = avant ? `Revisionnage enregistré · ×${(t.nb_vues || 1) + 1}` : "Marqué vu";
     } else {
-      r = await api("/api/library", { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut: "vu" } });
-      t.lid = r.id;
+      r = await ajouterTitre(t, "vu");
       msg = "Marqué vu";
     }
-    toast(msg, { annuler: r.annuler, apres: apresAnnuler(t) });
-    await actualiserTitre(t);
-    return true;
+    return finirAction(t, r, msg);
   },
 
   /* Épisode suivant d'une série (1er visionnage ou revisionnage). */
   async suivant(t) {
     if (!t.lid || !t.next_saison) return false;
     const code = codeEp(t.next_saison, t.next_numero);
-    const r = await api(`/api/title/${t.lid}/episode/${t.next_saison}/${t.next_numero}/toggle`,
+    const r = await api(`/api/title/${t.lid}/episode/${t.next_saison}/${t.next_numero}/toggle?etat=fiche`,
       { method: "POST", body: { action: t.revoit ? "revu" : "seen" } });
-    Object.assign(t, ETAT_LOCAL, { lid: t.lid, favori: t.favori, date_ajout: t.date_ajout, dispo: t.dispo }, r.serie || {});
-    toast(`${code} vu`, { annuler: r.annuler, apres: apresAnnuler(t) });
-    majCartes(t);
-    signaler("titre", { lid: t.lid, tmdb_id: t.tmdb_id, type: t.type });
-    actualiserTitre(t, { signal: false }).catch(() => {});  // date de diffusion à venir, etc.
-    return true;
+    return finirAction(t, r, `${code} vu`);
   },
 
   async favori(t) {
     const lid = await assurerDansBiblio(t);
     const on = !t.favori;
-    const r = await api(`/api/library/${lid}`, { method: "PATCH", body: { favori: on } });
-    toast(on ? "Ajouté à tes favoris" : "Retiré de tes favoris", { annuler: r.annuler, apres: apresAnnuler(t) });
-    await actualiserTitre(t);
-    return true;
+    const r = await api(`/api/library/${lid}?etat=fiche`, { method: "PATCH", body: { favori: on } });
+    return finirAction(t, r, on ? "Ajouté à tes favoris" : "Retiré de tes favoris");
   },
 
   async retirer(t) {
     if (!t.lid) return false;
     const lid = t.lid;
     const r = await api(`/api/library/${lid}`, { method: "DELETE" });
-    Object.assign(t, ETAT_LOCAL);
-    toast("Retiré de ta bibliothèque", { annuler: r.annuler, apres: () => { t.lid = lid; apresAnnuler(t)(); } });
-    majCartes(t);
-    signaler("titre", { lid, tmdb_id: t.tmdb_id, type: t.type, retire: true });
+    toast("Retiré de ta bibliothèque", { annuler: r.annuler, titre: t, lid });
+    await actualiserTitre(t, { etat: { titre: null } });
     return true;
   },
 
   /* Alerte de sortie au cinéma (A5, D3) : un toucher la pose, un second la retire. */
   async alerte(t) {
+    let r;
     if (t.alerte && t.lid) {
-      await api(`/api/alerts/${t.lid}`, { method: "DELETE" });
+      r = await api(`/api/alerts/${t.lid}?etat=fiche`, { method: "DELETE" });
       t.alerte = false;
       toast("Alerte retirée");
     } else {
-      const r = await api("/api/alerts", { method: "POST", body: { tmdb_id: t.tmdb_id, type: "film", canal: "cine" } });
+      r = await api("/api/alerts?etat=fiche", { method: "POST", body: { tmdb_id: t.tmdb_id, type: "film", canal: "cine" } });
       t.alerte = true;
       t.lid = r.id || t.lid;
       toast("Alerte posée : tu seras prévenu le jour de la sortie");
     }
-    await actualiserTitre(t);
+    await actualiserTitre(t, { etat: r.etat });
     return true;
   },
 
@@ -200,7 +192,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
         ${plats.length > vis.length ? `<span class="plus">+${plats.length - vis.length}</span>` : ""}</div>`;
     } else if (t.tmdb_id) ou = `<div class="q-ou"><span class="lbl-mono">Où regarder</span><span class="plus">Pas encore en streaming en France</span></div>`;
 
-    f.corps.innerHTML = `<div class="qh">
+    majHtml(f.corps, `<div class="qh">
         <div class="aff">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="">` : ""}</div>
         <div class="tx"><span class="ttl">${esc(t.titre)}</span><span>${esc(meta)}</span><span>${ligneEtat(t)}</span></div>
       </div>
@@ -213,7 +205,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
       </div>
       ${ou}
       ${extras.map((x, i) => `<button type="button" class="q-ext${x.dn ? " dn" : ""}" data-qx="${i}">${ic(x.ic)}${esc(x.txt)}</button>`).join("")}
-      ${t.lid ? `<button type="button" class="q-retirer" data-q="retirer">${ic("trash")}Retirer de ma bibliothèque</button>` : ""}`;
+      ${t.lid ? `<button type="button" class="q-retirer" data-q="retirer">${ic("trash")}Retirer de ma bibliothèque</button>` : ""}`);
     f.el.setAttribute("aria-label", t.titre);
   };
   rendre();
@@ -224,8 +216,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
       let liste = [];
       if (t.lid) {
         const { titre } = await api(`/api/library/${t.lid}`, { signal: ctrl.signal });
-        const n = normTitre(titre);
-        for (const k of Object.keys(ETAT_LOCAL)) t[k] = n[k];
+        poserEtat(t, titre);
         liste = titre.plateformes || [];
       } else if (t.tmdb_id) {
         liste = (await api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}`, { signal: ctrl.signal })).plateformes || [];
@@ -351,7 +342,7 @@ async function choisirListes(t) {
       if (f.ferme) return;
       f.corps.innerHTML = `<p class="muted petit" style="margin-bottom:6px">${esc(t.titre)}</p>
         <div class="cases">${listes.map((l) => `<label class="case">
-          <input type="checkbox" data-liste="${l.id}" data-nom="${esc(l.nom)}"${l.contient ? " checked" : ""}>
+          <input type="checkbox" data-liste="${l.id}" data-nom="${esc(l.nom)}"${l.systeme ? ` data-sys="${esc(l.systeme)}"` : ""}${l.contient ? " checked" : ""}>
           <span class="ck sq">${ic("check", "s16")}</span>
           <span class="tx"><b>${esc(l.nom)}</b><span>${pluriel(l.nb, "titre")}${l.systeme === "a_voir" ? " · suit le statut « à voir »" : l.systeme === "favoris" ? " · suit le cœur" : l.ordonnee ? " · dans l'ordre" : ""}</span></span>
         </label>`).join("")}</div>
@@ -372,7 +363,7 @@ async function choisirListes(t) {
       else await api(`/api/lists/${id}/items/${lid}`, { method: "DELETE" });
       toast(on ? `Ajouté à « ${nom} »` : `Retiré de « ${nom} »`);
       signaler("listes", { id: Number(id) });
-      actualiserTitre(t).catch(() => {});  // « Favoris » suit le cœur
+      if (c.dataset.sys) actualiserTitre(t).catch(() => {});  // « Favoris » suit le cœur
     } catch (err) { c.checked = !on; toastErr(err); }
     finally { c.disabled = false; }
   });
