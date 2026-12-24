@@ -30,7 +30,8 @@ sans compilation).
   chaque affiche, **« Annuler »** pendant 5 s, bulles **« ? »**.
 - **Suggestions** (accueil) : carte **« Reprendre »**, rangées Tendances, Au
   cinéma, Populaires, « Parce que tu as aimé », sagas, « Bientôt au cinéma ».
-- **Swipe** : un titre à la fois, d'un geste (à voir, passer, fiche, déjà vu).
+- **Swipe** : un titre à la fois, d'un geste (à voir, passer, fiche, déjà vu) ; aussi dans sa
+  bibliothèque, pour choisir quoi regarder ce soir.
 - **Découvrir** (« Pas intéressé », titres déjà vus cachés), **Futur** (agenda
   des sorties, alertes, films des acteurs et réalisateurs suivis), **Listes** (dont
   listes « dans l'ordre »), **Profil** (temps total, statistiques, journal).

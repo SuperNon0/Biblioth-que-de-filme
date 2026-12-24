@@ -473,7 +473,8 @@ def update(titre_id):
     """Change le statut, le favori ou le rangement d'un titre.
 
     ``rangement`` (série en cours) : ``cote`` = à reprendre un jour, ``abandon`` =
-    abandonnée, ``actif`` = je la regarde. Rien de ce qui est vu ne change."""
+    abandonnée, ``actif`` = je la regarde. Rien de ce qui est vu ne change.
+    ``sans_date`` avec ``statut`` = vu : « déjà vu » dans Swipe, on ne sait plus quand."""
     data = request.get_json(silent=True) or {}
     cid = auth.compte_courant_id()
     row = db.q1("SELECT id, type FROM titres WHERE id = ? AND compte_id = ?", (titre_id, cid))
@@ -490,7 +491,7 @@ def update(titre_id):
             db.run("UPDATE titres SET statut = ?, rangement = NULL WHERE id = ? AND compte_id = ?",
                    (data["statut"], titre_id, cid))
             if data["statut"] == "vu":
-                _mark_seen(titre_id, row["type"], lot)
+                _mark_seen(titre_id, row["type"], lot, bool(data.get("sans_date")))
         if "rangement" in data:
             db.run("UPDATE titres SET rangement = ?, rangement_le = ? WHERE id = ? AND compte_id = ?",
                    (data["rangement"], int(time.time()), titre_id, cid))

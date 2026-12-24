@@ -35,6 +35,22 @@ function aStatut(t, s) {
 }
 /* Les plateformes incluses dans mes abonnements où se trouve un titre. */
 const platsDe = (t) => t.dispos || (t.dispo ? [t.dispo.nom] : []);
+/* Swipe dans ma bibliothèque : « Films », « À voir » et « Vus » de la page
+   deviennent ses propres choix ; les autres puces, la recherche et la feuille
+   « Filtres » restent des filtres, qu'on peut retirer (« libre »). */
+const NOMS_STATUT = { en_cours: "En cours", favori: "Favoris", cote: "De côté", abandon: "Abandonnées" };
+const choixSwipeBib = () => ({ ...(Biblio.type ? { type: Biblio.type } : {}),
+  ...(Biblio.statut ? { vu: { a_voir: "jamais", vu: "deja" }[Biblio.statut] || "tout" } : {}) });
+const nomSwipeBib = () => [NOMS_STATUT[Biblio.statut], Biblio.q.trim() && `« ${Biblio.q.trim()} »`,
+  nbFiltresBib() && pluriel(nbFiltresBib(), "filtre")].filter(Boolean).join(" · ");
+/* Un titre pas encore sorti ne se regarde pas ce soir ; une série abandonnée ne
+   revient que si on la demande. */
+function filtreSwipeBib({ vu = "tout", libre = false } = {}) {
+  const statut = !libre && NOMS_STATUT[Biblio.statut] ? Biblio.statut : "";
+  const garde = libre ? () => true : filtresFeuille({ ...Biblio }), q = libre ? "" : sansAccents(Biblio.q.trim());
+  return (t) => !aVenir(t.date_sortie) && (vu === "tout" || t.statut === (vu === "deja" ? "vu" : "a_voir"))
+    && (statut ? aStatut(t, statut) : t.rangement !== "abandon") && garde(t) && (!q || sansAccents(t.titre).includes(q));
+}
 /* La feuille « Filtres ». La durée ne parle que des films. */
 function filtresFeuille(F) {
   const l = [];
@@ -461,7 +477,7 @@ function ouvrirRoulette(source = "library", type = "film") {
         <button type="button" data-type="film">Films</button><button type="button" data-type="serie">Séries</button></div>` : ""}
       <div class="grille roul-g"></div>
       <div class="plus-res roul-b"><button type="button" class="btn pri" data-relancer>${ic("dice", "s18")}Relancer</button>
-        ${catalogue ? `<button type="button" class="btn" data-roul-swipe>${ic("swipe", "s18")}Un par un : Swipe</button>` : ""}</div>`,
+        <button type="button" class="btn" data-roul-swipe>${ic("swipe", "s18")}Un par un : Swipe</button></div>`,
   });
   const g = f.el.querySelector(".roul-g");
   const nbTitres = () => (ecranLarge() ? 8 : 6);
@@ -485,7 +501,7 @@ function ouvrirRoulette(source = "library", type = "film") {
       tirer().finally(() => relancer.querySelector("svg")?.classList.remove("tourne"));
       return;
     }
-    if (e.target.closest("[data-roul-swipe]")) { f.fermer().then(() => ouvrirSwipe({ type })); return; }
+    if (e.target.closest("[data-roul-swipe]")) { f.fermer().then(() => ouvrirSwipe(catalogue ? { type } : { source: "bib" })); return; }
     const ty = e.target.closest(".roul-type [data-type]");
     if (ty) { type = ty.dataset.type; tirer(); return; }
     // Une affiche choisie : la feuille se ferme avant d'ouvrir la fiche.
@@ -596,13 +612,14 @@ $("#bib-q")?.addEventListener("input", (e) => {
 $("#bib-q")?.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ""; Biblio.q = ""; rendreBib(); chercherExtBib(); }
 });
-$$("[data-bib-roulette]").forEach((b) => b.addEventListener("click", () => ouvrirRoulette("library")));
+$("[data-bib-roulette]")?.addEventListener("click", () => ouvrirRoulette("library"));
 const MENU_BIB = [{ icone: "edit", texte: "Ajouter un titre absent de TMDB", action: () => ajoutManuel() }];
 $("#bib-plus")?.addEventListener("click", (e) => Encre.menu(e.currentTarget, MENU_BIB, { titre: "Bibliothèque" }));
 /* Téléphone : ce qui avait son bouton en haut de la page se range ici. */
 $("#bib-plus-tel")?.addEventListener("click", (e) => Encre.menu(e.currentTarget, [
   ...[["grille", "grid", "Voir en grille"], ["liste", "rows", "Voir en liste"], ["rangees", "layers", "Voir en rangées par statut"]]
     .filter(([v]) => v !== Biblio.vue).map(([v, icone, texte]) => ({ icone, texte, action: () => changerVueBib(v) })),
+  { icone: "dice", texte: "Que regarder ? Au hasard", action: () => ouvrirRoulette("library") },
   { icone: "checks", texte: "Choisir plusieurs titres", action: () => entrerSelection() },
   ...MENU_BIB,
 ], { titre: "Bibliothèque" }));

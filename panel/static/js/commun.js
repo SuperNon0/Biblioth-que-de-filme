@@ -130,11 +130,18 @@ function majElement(el, html) {
 }
 
 /* ------------------------------------------------------------- appels API */
-/* Connexion de la passerelle expirée : la page se recharge pour repasser par
-   Authentik, au plus une fois par minute (sinon elle pourrait boucler) ; au-delà,
-   un message propose de se reconnecter. */
+/* Connexion de la passerelle expirée : c'est l'interface commune qui le dit, avec
+   « Se reconnecter » (Commun.connexion, hub 1.38). Avec un hub plus ancien, la
+   page se recharge pour repasser par Authentik, au plus une fois par minute
+   (sinon elle pourrait boucler) ; au-delà, un message propose de se reconnecter. */
 let _messageConnexion = false;
 function connexionExpiree() {
+  const commune = window.Commun && window.Commun.connexion;
+  if (commune) {
+    // Elle vérifie elle-même. « d » vide sans « expiree » : elle n'avait encore rien lu.
+    commune.verifier().then(({ expiree, d }) => { if (!expiree && !d) commune.montrer(true); }).catch(() => {});
+    return Object.assign(new Error("Ta connexion a expiré."), { connexion: true });
+  }
   let der = 0;
   try { der = Number(sessionStorage.getItem("ct-reload")) || 0; } catch (_) { /* privé */ }
   if (Date.now() - der >= 60000) {
@@ -242,7 +249,8 @@ const Couches = Encre.Couches;
 const feuille = Encre.feuille;
 const confirmer = Encre.confirmer;
 const demander = Encre.demander;
-const toastErr = Encre.toastErr;
+// Connexion expirée : le bandeau commun le dit déjà, pas de second message.
+const toastErr = (e) => (e && e.connexion ? null : Encre.toastErr(e));
 const occupe = Encre.occupe;
 const copier = Encre.copier;
 const animerEntree = Encre.animerEntree;

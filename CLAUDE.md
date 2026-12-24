@@ -121,6 +121,14 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - **Swipe** (`js/swipe.js`) : sens demandé par Noë, **vers la gauche = j'aime**,
   vers la droite = passer (préférence `swipe_sens`), vers le haut = la fiche,
   toucher = « Déjà vu » ou les épisodes. « Déjà vu » s'enregistre **sans date**.
+  Deux sources : `catalogue` (à découvrir, `/api/swipe`) et `bib` (mes titres,
+  tout dans la page : `MaBiblio.titres` + `filtreSwipeBib()`), avec « Tout / Films /
+  Séries » et « Tout / Jamais vus / Déjà vus » (demandés par Noë). Dans `bib`,
+  glisser n'écrit **rien** en base : la gauche garde « pour ce soir » (`Soir`,
+  cache local, 12 heures), la droite passe au suivant.
+- **Connexion expirée** : le message est celui de l'interface commune
+  (`Commun.connexion`), jamais un second de Ciné ; `api()` marque son erreur
+  `connexion: true` et `toastErr` se tait.
 - **Suite d'épisodes** : `POST /api/title/<id>/suite` (`nombre`, `date`) ; la fin
   d'une série appelle `proposerSuite()` (`js/series.js`).
 - **En-têtes sur téléphone** : deux lignes de boutons au plus ; ce qui se replie

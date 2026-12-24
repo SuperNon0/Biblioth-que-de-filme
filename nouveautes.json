@@ -1,5 +1,20 @@
 [
   {
+    "version": "31.4.0",
+    "date": "2026-12-25",
+    "titre": "Swipe dans ta bibliothèque",
+    "points": [
+      "Bibliothèque : le bouton « Swipe » montre tes propres titres un par un, pour choisir quoi regarder. En haut, « Tout », « Films » ou « Séries », puis « Tout », « Jamais vus » ou « Déjà vus » ; les filtres de la page s'ajoutent.",
+      "De droite à gauche, le titre est gardé pour ce soir ; de gauche à droite, au suivant, rien ne change ; de bas en haut, sa fiche. Toucher l'affiche : « Déjà vu », ou les épisodes d'une série.",
+      "« Pour ce soir » : ce que tu as gardé, avec « Choisis pour moi », « Refaire un tour » ou « Ranger dans une liste ».",
+      "Sur téléphone, « Que regarder ? » (au hasard) passe dans le menu ⋯ de la Bibliothèque : Swipe prend sa place."
+    ],
+    "corrections": [
+      "Sur téléphone, en remontant dans la Bibliothèque ou Découvrir, la recherche et les filtres ne passent plus sous la barre du haut.",
+      "Connexion expirée : un seul message, celui de tous tes sites, avec « Se reconnecter »."
+    ]
+  },
+  {
     "version": "31.3.0",
     "date": "2026-12-24",
     "titre": "Swipe et tes choix",

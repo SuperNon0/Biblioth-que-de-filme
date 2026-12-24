@@ -168,3 +168,12 @@ def test_reponses_compressees(client):
     assert r.status_code == 304 and not r.data
     # Les petites réponses et les images partent telles quelles.
     assert "Content-Encoding" not in client.get("/sante", headers={"Accept-Encoding": "gzip"}).headers
+
+
+def test_deja_compressee_non_recompressee(app):
+    """Le kit (1.3.0) envoie lui-même les fichiers communs compressés : ils passent tels quels."""
+    from app import compresser
+    corps = gzip.compress(b"body { color: red; }" * 200)
+    with app.test_request_context("/commun/v1/commun.css", headers={"Accept-Encoding": "gzip"}):
+        r = app.response_class(corps, mimetype="text/css", headers={"Content-Encoding": "gzip"})
+        assert compresser(r).data == corps
