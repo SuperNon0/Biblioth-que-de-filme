@@ -119,6 +119,7 @@ def test_mise_de_cote_apres_deux_mois(app, client, base):
     assert "rangement" not in carte(client, tid)
     vieillir(app, tid, IL_Y_A_3_MOIS)
     assert carte(client, tid)["rangement"] == "cote"
+    assert client.get(f"/api/title/{tid}").get_json()["titre"]["rangement"] == "cote"   # la fiche dit pareil
     d = client.get("/api/suggestions?bloc=reprendre").get_json()
     assert [t["id"] for t in d["reprendre"]] == [] and [t["id"] for t in d["cote"]] == [tid]
     # « Reprendre » la ramène, sans rien changer à ce qui est vu.

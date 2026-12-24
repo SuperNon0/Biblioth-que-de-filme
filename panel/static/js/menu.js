@@ -49,10 +49,13 @@ async function attendreEpisodes(lid) {
    affiches, la fiche et les pages se mettent à jour sans autre lecture. */
 const ajouterTitre = (t, statut) => api("/api/library?etat=fiche",
   { method: "POST", body: { tmdb_id: t.tmdb_id, type: t.type, statut } });
-async function finirAction(t, r, message) {
+/* « avant » : le statut d'une série avant un épisode vu, pour savoir si elle
+   vient de se terminer (series.js : « Et maintenant ? »). */
+async function finirAction(t, r, message, { avant = null } = {}) {
   if (r.id) t.lid = r.id;
-  toast(message, { annuler: r.annuler, titre: t });
+  const dit = toast(message, { annuler: r.annuler, titre: t });
   await actualiserTitre(t, { etat: r.etat });
+  if (avant) proposerSuite(t, avant, { dit, message, jeton: r.annuler });
   return true;
 }
 
@@ -91,9 +94,8 @@ const Actions = {
     const code = codeEp(t.next_saison, t.next_numero), avant = t.statut;
     const r = await api(`/api/title/${t.lid}/episode/${t.next_saison}/${t.next_numero}/toggle?etat=fiche`,
       { method: "POST", body: { action: t.revoit ? "revu" : "seen" } });
-    await finirAction(t, r, `${code} vu`);
-    proposerSuite(t, avant);            // dernier épisode : une idée pour la suite
-    return true;
+    const reste = !r.etat || !r.etat.titre || r.etat.titre.next_saison;
+    return finirAction(t, r, reste ? `${code} vu` : `${code} vu. Tout est vu 🎉`, { avant });
   },
 
   async favori(t) {
@@ -299,7 +301,6 @@ function ouvrirMenu(t, { depuis = null } = {}) {
     if (nom === "suivant") {
       // On reste ouvert sur l'épisode d'après, pour enchaîner.
       if (t.next_saison) { rendre(); vibrer(); return; }
-      toast("Tout est vu 🎉");
     }
     f.fermer();
   });

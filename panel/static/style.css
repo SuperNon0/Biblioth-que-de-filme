@@ -222,6 +222,7 @@
 
 @media (min-width: 1000px) { .barre-act.sel { left: calc(50% + var(--side-w) / 2); } }
 /* Petit téléphone : les actions de la sélection en icônes seules. */
+@media (max-width: 389px) { .lib-l { display: none; } }
 @media (max-width: 479px) { .barre-act.sel .btn.sm { width: 44px; height: 44px; padding: 0; } .barre-act.sel .btn .lib { display: none; } }
 
 /* -------------------------------------------------- recherche (Ctrl K) */
@@ -379,6 +380,7 @@
 .plu-a { text-align: center; font-size: 13.5px; line-height: 1.5; color: var(--soft); margin: 12px 0 16px; min-height: 40px; }
 .plu-a b { color: var(--text); }
 .plu-j { margin-top: 12px; }
+.ens-d { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
 .ens-g { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .serie-act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .temps-serie { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--soft); margin-bottom: 12px; }

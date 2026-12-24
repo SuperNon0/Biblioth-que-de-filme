@@ -77,7 +77,7 @@ def creer(app, cfg) -> Kit:
     # Pages ouvertes par l'outil Claude « site » (action verifier), en plus de celles du kit.
     kit.parcours += ["/api/version", "/api/settings", "/api/prefs", "/api/library", "/api/library/genres",
                      "/api/lists", "/api/lists/presets", "/api/stats", "/api/journal", "/api/roulette",
-                     "/api/moi", "/api/comptes", "/api/commun/botpanel", "/static/style.css",
+                     "/api/moi", "/api/comptes", "/api/ecartes", "/api/people/suivies", "/api/commun/botpanel", "/static/style.css",
                      "/static/js/commun.js", "/static/js/fiche.js"]
 
     _brancher_ancien_import(app)
@@ -112,9 +112,10 @@ def _sections(k: Kit) -> None:
     k.section("plateformes", "Mes plateformes", icone="tv", sous="Tes abonnements de streaming", libre=True,
               intro="Les services cochés passent en premier dans « Où regarder », avec la mention « Inclus », "
                     "et servent au filtre « Sur mes plateformes » de Découvrir.")
-    k.section("page-accueil", "Page d'accueil", icone="home", sous="Rangées et carte « Reprendre »", libre=True,
+    k.section("page-accueil", "Page d'accueil", icone="home", sous="Rangées, « Reprendre », ce qui est proposé", libre=True,
               admin=False,
-              intro="Les rangées de suggestions de ton accueil et leur ordre. Propre à ton compte.")
+              intro="Les rangées de ton accueil et leur ordre, et ce que Ciné ne doit plus te proposer. "
+                    "Propre à ton compte.")
     k.section("affichage", "Affichage", icone="grid", sous="Affiches et bibliothèque", libre=True, admin=False,
               intro="La taille des affiches, leur titre et l'affichage de ta bibliothèque. Propre à ton compte ; "
                     "la couleur et le thème sont dans Apparence, pour tous les sites.")

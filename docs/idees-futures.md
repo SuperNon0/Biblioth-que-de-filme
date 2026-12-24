@@ -1,8 +1,5 @@
 - Réglages plus fins des notifications : heure d'envoi, résumé de la semaine en un seul message, chaque type d'événement à part.
 - Note et avis perso : ta propre note et un court commentaire par titre, en plus de la note TMDB.
-- Suivi des acteurs et réalisateurs : être prévenu quand une personne suivie sort un nouveau projet.
-- Rappel « à reprendre » : les séries commencées depuis longtemps et laissées de côté.
-- Recommandations « parce que tu as fini » : à la fin d'une série, proposer quoi regarder ensuite.
 - Statistiques par période : ce que tu as regardé ce mois-ci ou cette année, avec des graphes par mois.
 - Import Letterboxd ou Netflix : reprendre un historique existant en une fois.
 - Mode hors ligne renforcé : consulter sa bibliothèque sans réseau.

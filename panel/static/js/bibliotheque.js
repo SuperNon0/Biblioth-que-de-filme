@@ -209,7 +209,7 @@ function ouvrirFiltresBib() {
     html: `<div class="form">
       <div class="si-tel"><div class="lbl">Trier par</div>${puces("tri", [["ajout", "Ajout récent"], ["titre", "Titre"], ["annee", "Année"], ["note", "Note"]])}</div>
       <div><div class="lbl">Où regarder</div>${plats.length
-        ? puces("plat", [["", "Partout"], ["mes", "Sur mes plateformes", tous.filter((t) => platsDe(t).length).length], ...plats])
+        ? puces("plat", [["", "Partout"], ["mes", "Sur mes plateformes", tous.filter((t) => platsDe(t).length).length], ...plats.map(([p, n]) => [p, p, n])])
         : `<p class="muted petit">Aucun titre n'est inclus dans ${SUPER_ADMIN ? `<a href="#parametres/plateformes">tes plateformes</a>` : "tes plateformes"}.</p>`}</div>
       <div><div class="lbl">Durée (films)</div>${puces("duree", DUREES_BIB)}</div>
       <div><div class="lbl">Années</div>${puces("annees", [["", "Toutes"], ...decennies.map(([a, n]) => [a, a === "1970" ? "Avant 1980" : `Années ${a}`, n])])}</div>

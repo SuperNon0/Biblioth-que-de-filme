@@ -33,7 +33,7 @@
             <button type="button" data-media="tv">Séries</button>
           </div>
           <button class="btn sm b-swipe" type="button" data-swipe title="Un titre à la fois : j'aime, je passe"><svg class="i s18" aria-hidden="true"><use href="#i-swipe"/></svg>Swipe</button>
-          <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
+          <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher<span class="lib-l"> un titre</span></span></button>
           <button class="ib" type="button" id="acc-actu" title="Renouveler les suggestions" aria-label="Renouveler les suggestions"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         </div>
         <div id="acc-reprendre"></div>
@@ -126,7 +126,7 @@
           <h1 class="page-t" id="t-fut">Futur <button type="button" class="q" data-q="futur" aria-label="Explication">?</button></h1>
           <div class="seg" id="fut-filtre" role="group" aria-label="Sorties">
             <button type="button" class="on" data-f="tout">Tout</button>
-            <button type="button" data-f="alertes">Mes alertes</button>
+            <button type="button" data-f="alertes">Alertes</button>
             <button type="button" data-f="suivis">Suivis</button>
           </div>
         </div>
@@ -201,6 +201,13 @@
             <div class="rep"><p>Ouvre la saison dans la fiche : le bouton « Marquer la saison vue » coche tous ses épisodes déjà diffusés.</p>
               <p>Pour tout cocher jusqu'à un épisode, <b>appuie longtemps</b> dessus (ou passe par son menu <b>⋯</b>) : « Marquer jusqu'à É8 » annonce le nombre d'épisodes et leur durée avant de valider.</p>
               <p>Les épisodes pas encore diffusés sont rangés à part et ne comptent pas.</p></div></details>
+          <details id="aide-plusieurs"><summary><svg class="i acc" aria-hidden="true"><use href="#i-clock"/></svg>J'ai regardé plusieurs épisodes d'affilée<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Menu rapide de la série, ou sa fiche → « J'en ai vu plusieurs… » : choisis combien, puis « Ce soir », « Hier soir » ou « Un autre jour ». Les épisodes qui suivent sont cochés en une fois, à la bonne date du journal.</p></div></details>
+          <details id="aide-glisser"><summary><svg class="i acc" aria-hidden="true"><use href="#i-arrow"/></svg>Cocher un épisode en glissant<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Sur le téléphone, dans la fiche : glisse un épisode vers la <b>droite</b> pour le marquer vu, vers la <b>gauche</b> pour ouvrir son menu. Pars du milieu de l'écran : tout au bord, c'est le geste « retour » du téléphone.</p></div></details>
+          <details id="aide-cote"><summary><svg class="i acc" aria-hidden="true"><use href="#i-pause"/></svg>« À reprendre un jour » : pourquoi une série y est rangée ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Une série commencée où rien n'a bougé depuis deux mois quitte « Reprendre » et va dans « À reprendre un jour », sur l'Accueil. Coche un épisode, ou touche « Reprendre » dans sa fiche, et elle revient.</p>
+              <p>Le menu d'une série permet aussi de la « Mettre de côté » tout de suite, ou de l'« Abandonner » : elle ne t'est plus proposée. Tes épisodes vus restent comptés dans tous les cas.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-rotate"/></svg>J'ai revu un film, un épisode ou une série<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Film : sur sa fiche, « J'ai revu » ajoute un visionnage daté du jour. Épisode : son menu <b>⋯</b> propose « Je l'ai revu ». Saison ou série entière : les boutons « J'ai revu » de l'onglet Épisodes.</p>
               <p>Chaque revisionnage compte dans le temps total du Profil.</p></div></details>
@@ -215,19 +222,34 @@
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-listplus"/></svg>Comment ajouter un titre à une liste ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Menu rapide ou fiche → « Liste » : coche une ou plusieurs listes. « Nouvelle liste » se crée directement dans la même feuille.</p>
               <p>Dans la Bibliothèque, un appui long sur une affiche (ou « Choisir ») sélectionne plusieurs titres d'un coup.</p></div></details>
+          <details id="aide-swipe"><summary><svg class="i acc" aria-hidden="true"><use href="#i-swipe"/></svg>Comment marche Swipe ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Un titre à la fois, en plein écran. Ouvre-le par le bouton « Swipe » de l'Accueil ou de Découvrir.</p>
+              <ul><li>De droite à gauche : j'aime, le titre va dans « À voir plus tard ».</li>
+                <li>De gauche à droite : je passe, il ne revient pas avant trois mois.</li>
+                <li>De bas en haut : toute la fiche.</li>
+                <li>Toucher l'affiche : « Déjà vu » pour un film, la liste des épisodes à cocher pour une série.</li></ul>
+              <p>« Revenir » annule le dernier choix. Le menu <b>⋯</b> inverse le sens des gestes et limite à tes plateformes.</p></div></details>
+          <details id="aide-filtres"><summary><svg class="i acc" aria-hidden="true"><use href="#i-filter"/></svg>Comment filtrer ma bibliothèque ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Le bouton « Filtres » trie et garde ce que tu veux : plateforme, durée, années, note, genre. Les puces se combinent aussi : « Films » puis « À voir » montre les films à voir. Ton dernier réglage est gardé.</p></div></details>
+          <details id="aide-masquer"><summary><svg class="i acc" aria-hidden="true"><use href="#i-eyeoff"/></svg>Comment ne plus voir un titre dans les propositions ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Dans le menu d'une affiche, « Pas intéressé » retire le titre de l'Accueil, de Découvrir et de Swipe. Les titres déjà dans ta bibliothèque n'y sont plus proposés non plus.</p>
+              <p>Pour changer ce réglage ou remettre un titre : <a href="#parametres/page-accueil">Paramètres → Page d'accueil</a>, ou les filtres de Découvrir.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-hash"/></svg>À quoi servent les listes « dans l'ordre » ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Pour une saga (Marvel, Star Wars…) : chaque titre porte son numéro et le prochain à voir est mis en avant. Fais glisser la poignée pour changer l'ordre. Les listes prêtes sont déjà dans l'ordre.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-tv"/></svg>Comment ne voir que ce qui est sur mes plateformes ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Indique tes abonnements dans <a href="#parametres/plateformes">Paramètres → Mes plateformes</a>. Ensuite, l'interrupteur « Sur mes plateformes » de Découvrir ne garde que ce qui est inclus, et un petit logo apparaît sur les affiches.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-bell"/></svg>Comment être prévenu d'une sortie au cinéma ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Dans Futur, touche la cloche d'un film : tu seras prévenu sur Discord le jour de sa sortie (si tu es admin de la Passerelle). Un second toucher retire l'alerte.</p></div></details>
+          <details id="aide-suivre"><summary><svg class="i acc" aria-hidden="true"><use href="#i-user"/></svg>Comment suivre un acteur ou un réalisateur ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Touche son nom dans le casting d'une fiche, puis « Suivre ». Ses prochains films arrivent dans Futur → « Suivis »{% if is_super_admin %}, et la cloche te prévient le jour de leur sortie au cinéma{% endif %}.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-dice"/></svg>Je ne sais pas quoi regarder<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue.</p></div></details>
+            <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue. « Swipe » te montre les titres un par un, pour choisir d'un geste.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-type"/></svg>Raccourcis sur ordinateur</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-zap"/></svg>Quels raccourcis clavier existent ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><ul><li>Sur une affiche survolée : <span class="kbd">V</span> vu, <span class="kbd">A</span> à voir, <span class="kbd">L</span> liste, <span class="kbd">Entrée</span> fiche.</li>
               <li>Clic droit ou <b>⋯</b> sur une affiche : le menu des actions.</li>
+              <li>Dans Swipe : les flèches font les mêmes choix que les gestes.</li>
               <li><span class="kbd">Échap</span> : fermer la fiche ou le menu ouvert.</li></ul></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-shield"/></svg>Compte et sécurité</div>

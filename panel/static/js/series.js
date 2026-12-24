@@ -100,9 +100,8 @@ function ouvrirPlusieurs(t) {
         const [s, n] = r.premier, [s2, n2] = r.dernier;
         await f.fermer();
         const quand = P.quand === "soir" ? "ce soir" : P.quand === "hier" ? "hier soir" : `le ${fmtDate(j)}`;
-        await finirAction(t, r, `${pluriel(r.touches, "épisode vu", "épisodes vus")} ${quand} : ${plageEpisodes([{ saison: s, numero: n }, { saison: s2, numero: n2 }].slice(0, r.touches > 1 ? 2 : 1))}`);
+        await finirAction(t, r, `${pluriel(r.touches, "épisode vu", "épisodes vus")} ${quand} : ${plageEpisodes([{ saison: s, numero: n }, { saison: s2, numero: n2 }].slice(0, r.touches > 1 ? 2 : 1))}`, { avant });
         vibrer(12);
-        proposerSuite(t, avant);
       } catch (err) { toastErr(err); }
     });
   });
@@ -113,7 +112,9 @@ function ouvrirPlusieurs(t) {
 /* Après le dernier épisode d'une série terminée : trois séries qui lui
    ressemblent, d'abord celles de « À voir plus tard ». Rien pour une série qui
    continue (un épisode est annoncé) : elle reviendra dans « Reprendre ». */
-async function proposerSuite(t, avant) {
+/* fait = { dit, message, jeton } : le message de l'action et son « Annuler »
+   passent dans la feuille, sinon ils couvriraient les affiches. */
+async function proposerSuite(t, avant, fait = {}) {
   if (t.type !== "serie" || !t.lid || t.statut !== "vu" || avant === "vu" || t.a_venir || t.prochaine_diffusion) return;
   let results;
   try { ({ results = [] } = await api(`/api/title/${t.lid}/et-maintenant`)); }
@@ -122,12 +123,22 @@ async function proposerSuite(t, avant) {
   // Le menu d'où vient l'action finit de se fermer ; un autre ouvert entre-temps passe avant.
   for (let i = 0; i < 6 && $(".feuille:not(.sort), .pop"); i++) await new Promise((r) => setTimeout(r, 150));
   if ($(".feuille:not(.sort), .pop") || t.statut !== "vu") return;
+  if (fait.dit) fait.dit.fermer();
   const f = feuille({
     titre: "Et maintenant ?", classe: "ensuite",
     html: `<p class="muted petit plu-t">Tu as fini « ${esc(t.titre)} ». ${results.length > 1 ? "Ces séries lui ressemblent." : "Cette série lui ressemble."}</p>
-      <div class="grille ens-g">${htmlCartes(results)}</div>`,
+      <div class="grille ens-g">${htmlCartes(results)}</div>
+      ${fait.jeton ? `<div class="ens-d"><span class="muted petit">${esc(fait.message)}</span><button type="button" class="btn sm" data-defaire>${ic("undo", "s16")}Annuler</button></div>` : ""}`,
   });
   f.el.addEventListener("click", (e) => {
+    const d = e.target.closest("[data-defaire]");
+    if (d) {
+      occupe(d, async () => {
+        try { await defaire(fait.jeton, t); await f.fermer(); toast("Annulé"); }
+        catch (err) { toastErr(err); }
+      });
+      return;
+    }
     const po = e.target.closest(".po[data-k]");
     const s = po && !e.target.closest("[data-more]") && TITRES.get(po.dataset.k);
     if (!s) return;

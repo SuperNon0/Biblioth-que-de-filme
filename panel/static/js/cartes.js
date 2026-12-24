@@ -100,7 +100,7 @@ function legendeCarte(t) {
     }
   }
   if (aVenir(t.date_sortie)) {
-    return { cls: "a", txt: `${t.type === "serie" ? "Dès le" : "Sortie le"} ${fmtDate(t.date_sortie, { court: true })}` };
+    return { cls: "a", txt: `Dès le ${fmtDate(t.date_sortie, { court: true })}` };
   }
   if (t.type === "film" && t.statut === "vu" && t.vu_le) {
     return { cls: "", txt: `Vu le ${fmtDate(t.vu_le, { court: true })}${t.nb_vues > 1 ? ` · ×${t.nb_vues}` : ""}` };

@@ -322,7 +322,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
      serveur, sans rien relire. Tant que d'autres marquages attendent leur
      tour, on laisse l'écran tel quel : la dernière réponse fera foi. */
   async function finir(r, message, { suite = false } = {}) {
-    toast(message, { annuler: r.annuler, titre: t });
+    const dit = toast(message, { annuler: r.annuler, titre: t });
     if (V.attente) return;
     const avant = V.avant || t.statut;       // le statut d'avant ces marquages
     V.avant = null;
@@ -331,7 +331,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
     if (!r.etat || !r.etat.titre || !V.F.enBiblio || V.F.sync) { await recharger(); return; }
     poserEtatFiche(V.F, r.etat);
     rendre();
-    if (suite && !passe) proposerSuite(t, avant);      // dernier épisode vu : une idée pour la suite
+    if (suite && !passe) proposerSuite(t, avant, { dit, message, jeton: r.annuler });      // dernier épisode vu : une idée pour la suite
   }
 
   /* Marque des épisodes : ils changent à l'écran tout de suite, la demande part
@@ -867,9 +867,10 @@ function htmlEpisodes(F, t, V) {
   if (V.passe) h += `<div class="annonce">${ic("checks")}<span>Coche ce que tu as <b>déjà vu</b>. Appui long sur un épisode : tout cocher jusque-là.</span></div>`;
   else if (!F.enBiblio) h += `<div class="annonce">${ic("info")}<span>Coche un épisode : la série s'ajoute à ta bibliothèque et ta progression est suivie.</span></div>`;
   if (F.enBiblio && F.rangement && !F.sync) {
-    h += `<div class="annonce">${ic(F.rangement === "abandon" ? "x" : "pause")}<span>${F.rangement === "abandon" ? "Tu as <b>abandonné</b> cette série." : "Cette série est <b>de côté</b>, dans « À reprendre un jour »."}</span>
+    h += `<div class="annonce">${ic(F.rangement === "abandon" ? "x" : "pause")}<span>${F.rangement === "abandon" ? "Tu as <b>abandonné</b> cette série." : "Cette série est <b>de côté</b>, dans « À reprendre un jour »."}</span>
       <button type="button" class="btn sm" data-ranger="actif">Reprendre</button></div>`;
-  } else if (F.enBiblio && F.P && F.P.next && !V.passe && !F.sync) {
+  }
+  if (F.enBiblio && F.P && F.P.next && !V.passe && !F.sync) {
     h += `<div class="serie-act haut"><button type="button" class="btn sm" data-plusieurs>${ic("checks", "s16")}J'en ai vu plusieurs…</button></div>`;
   }
   if (F.sync) h += `<div class="annonce">${ic("spin", "tourne")}<span>Chargement des épisodes…</span></div>`;
