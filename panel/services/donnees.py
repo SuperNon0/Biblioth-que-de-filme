@@ -2,9 +2,10 @@
 
 Le kit sert ``/api/commun/donnees/export`` et ``/import`` au format commun
 ``cine-export/1`` : ``{"format", "site", "version", "date", "donnees": …}``.
-``donnees`` contient exactement ce que donnait l'ancien ``/api/export``
+``donnees`` contient ce que donnait l'ancien ``/api/export``, et plus
 (``{"version": 2, "titres", "listes", "visionnages", "episodes", "alertes",
-"journal", "liste_items"}``), pour **la personne connectée** (son compte, ou
+"journal", "liste_items", "ecartes", "personnes_suivies"}``), pour **la personne
+connectée** (son compte, ou
 celui qu'un admin regarde avec « voir en tant que »). Appelé par le hub (sans
 personne), c'est le compte de base (Noë).
 
@@ -23,12 +24,19 @@ import db
 
 # Tables enfants rattachées à un titre (cloisonnement hérité via `titre_id`).
 TABLES_TITRE = ["visionnages", "episodes", "alertes", "journal"]
+# Tables rattachées directement au compte (v31.3) : titres écartés, personnes suivies.
+TABLES_COMPTE = ["ecartes", "personnes_suivies"]
 
 # Champs d'un export réinsérés tels quels dans des attributs HTML (src, href,
 # style) : un fichier piégé ne doit pas pouvoir y glisser du code.
 _IMAGE_OK = re.compile(r"(/media/[\w.-]+|https://image\.tmdb\.org/[\w./-]+)")
-_CHAMPS_SURS = {"affiche": _IMAGE_OK, "fond": _IMAGE_OK, "affiche_url": _IMAGE_OK,
+_CHAMPS_SURS = {"affiche": _IMAGE_OK, "fond": _IMAGE_OK, "affiche_url": _IMAGE_OK, "photo": _IMAGE_OK,
                 "bande_annonce": re.compile(r"[\w-]{1,32}")}  # clé de vidéo YouTube
+
+
+def image_sure(adresse):
+    """L'adresse d'une image si elle est de confiance (cache local ou TMDB), sinon None."""
+    return adresse if adresse and _IMAGE_OK.fullmatch(str(adresse)) else None
 
 
 def _compte_id():
@@ -66,6 +74,8 @@ def exporter():
     dump["liste_items"] = db.q(
         "SELECT li.* FROM liste_items li JOIN listes l ON l.id = li.liste_id "
         "WHERE l.compte_id = ?", (cid,))
+    for table in TABLES_COMPTE:
+        dump[table] = db.q(f"SELECT * FROM {table} WHERE compte_id = ?", (cid,))
     return dump
 
 
@@ -117,6 +127,14 @@ def importer(dump, confirmer):
                     and row.get("liste_id") in map_listes:
                 _insert("liste_items", row, cols, titre_id=map_titres[row["titre_id"]],
                         liste_id=map_listes[row["liste_id"]])
+        for table in TABLES_COMPTE:
+            if not isinstance(dump.get(table), list):
+                continue                 # fichier d'avant la v31.3 : on garde ce qui est là
+            conn.execute(f"DELETE FROM {table} WHERE compte_id = ?", (cid,))
+            cols = _colonnes(conn, table)
+            for row in dump[table]:
+                if isinstance(row, dict):
+                    _insert(table, _assainir(row), cols, compte_id=cid)
         conn.commit()
     except Exception as exc:  # noqa: BLE001 - message lisible, rien n'est gardé
         conn.rollback()

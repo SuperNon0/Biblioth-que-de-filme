@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import OrderedDict
+from datetime import date, timedelta
 
 API_BASE = "https://api.themoviedb.org/3"
 IMG_BASE = "https://image.tmdb.org/t/p"
@@ -71,6 +72,8 @@ def _cache_ttl(path):
         return 86400   # genres / plateformes : quasi statiques → 24 h
     if path.startswith("/search/"):
         return 120     # recherche : court, pour dédupliquer la frappe
+    if path.startswith("/person/"):
+        return 6 * 3600   # filmographie : bouge peu, et relue pour les personnes suivies
     if _LISTES.match(path):
         return 3 * 3600
     return 600         # fiches : 10 min
@@ -408,11 +411,19 @@ class TMDB:
         return out
 
     def person(self, person_id):
-        """Fiche d'une personne : infos + filmographie (films et séries)."""
+        """Fiche d'une personne : infos + filmographie (films et séries), rôles et
+        réalisations. ``films`` : les 40 titres les plus connus ; ``a_venir`` : ses
+        films pas encore sortis, du plus proche au plus lointain ; ``recents`` :
+        ceux sortis il y a moins de six mois."""
         d = self._get(f"/person/{person_id}",
                       append_to_response="combined_credits")
+        credits = d.get("combined_credits", {})
+        # Un réalisateur n'apparaît que dans l'équipe : sans elle, sa filmographie
+        # ne montrait que ses rôles.
+        titres = [(c, c.get("character")) for c in credits.get("cast", [])]
+        titres += [(c, "Réalisation") for c in credits.get("crew", []) if c.get("job") == "Director"]
         seen, films = set(), []
-        for c in d.get("combined_credits", {}).get("cast", []):
+        for c, role in titres:
             media = c.get("media_type")
             if media not in ("movie", "tv"):
                 continue
@@ -421,11 +432,14 @@ class TMDB:
                 continue
             seen.add(key)
             brief = self._brief(c, media)
-            brief["personnage"] = c.get("character")
+            brief["personnage"] = role
             brief["_pop"] = c.get("popularity") or 0
             films.append(brief)
         # Tri par popularité décroissante (les titres les plus connus d'abord).
         films.sort(key=lambda x: x.pop("_pop"), reverse=True)
+        jour, il_y_a_6_mois = date.today().isoformat(), (date.today() - timedelta(days=180)).isoformat()
+        dates = sorted((f for f in films if f["type"] == "film" and f["date_sortie"]),
+                       key=lambda f: f["date_sortie"])
         return {
             "id": d.get("id"),
             "nom": d.get("name"),
@@ -436,6 +450,8 @@ class TMDB:
                                        d.get("known_for_department")),
             "photo": self.image_url(d.get("profile_path"), "w185"),
             "films": films[:40],
+            "a_venir": [f for f in dates if f["date_sortie"] > jour],
+            "recents": [f for f in dates if il_y_a_6_mois <= f["date_sortie"] <= jour],
         }
 
     def _movie_detail(self, d):

@@ -2,10 +2,12 @@
 
 Lancer : cd panel && python3 -m pytest tests
 """
+import itertools
 import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -45,3 +47,47 @@ def en_tant_que(monkeypatch):
 
 
 ECRIRE = {"X-Cinetheque": "1"}
+_n = itertools.count(1)
+
+
+@pytest.fixture()
+def base(app, client, en_tant_que):
+    """Une personne toute neuve (bibliothèque vide), et de quoi la remplir."""
+    import auth
+    import db
+    email = f"essai{next(_n)}@exemple.fr"
+    en_tant_que(email, admin=False)
+    client.get("/api/moi")
+    with app.app_context():
+        cid = auth.compte_par_email(email)["id"]
+
+    class Base:
+        compte_id = cid
+
+        @staticmethod
+        def titre(nom="Essai", type_="film", statut="a_voir", date_sortie="2020-01-01"):
+            t = int(time.time())
+            with app.app_context():
+                return db.run("""INSERT INTO titres (type, titre, statut, compte_id, date_ajout, maj, date_sortie)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?)""", (type_, nom, statut, cid, t, t, date_sortie))
+
+        @classmethod
+        def serie(cls, nb=5, a_venir=1):
+            tid = cls.titre("Série", "serie")
+            with app.app_context(), db.ensemble():
+                for n in range(1, nb + a_venir + 1):
+                    db.run("""INSERT INTO episodes (titre_id, saison, numero, nom, duree, date_diff)
+                              VALUES (?, 1, ?, ?, 50, ?)""",
+                           (tid, n, f"Ép. {n}", "2020-01-01" if n <= nb else "2999-01-01"))
+            return tid
+
+        @staticmethod
+        def lire(sql, *params):
+            with app.app_context():
+                return db.q(sql, params)
+
+    return Base
+
+
+def poster(client, chemin, corps=None, methode="post"):
+    return getattr(client, methode)(chemin, json=corps or {}, headers=ECRIRE)

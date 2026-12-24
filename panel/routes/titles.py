@@ -8,7 +8,8 @@ import json
 import logging
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
+from datetime import time as dtime
 
 from flask import Blueprint, jsonify, request
 
@@ -247,6 +248,40 @@ def _prochain_episode(titre_id):
     )
 
 
+# --- quand un titre a été vu -------------------------------------------------
+def _jour_vu(corps):
+    """Jour donné par la demande : ``date`` (AAAA-MM-JJ, aujourd'hui par défaut), ou
+    None avec ``sans_date`` (« déjà vu », on ne sait plus quand)."""
+    corps = corps or {}
+    if corps.get("sans_date"):
+        return None
+    brut = str(corps.get("date") or "").strip()
+    if not brut:
+        return date.today().isoformat()
+    try:
+        jour = date.fromisoformat(brut[:10])
+    except ValueError:
+        raise ValueError("Date invalide (AAAA-MM-JJ).") from None
+    if jour > date.today():
+        raise ValueError("Cette date n'est pas encore passée.")
+    return jour.isoformat()
+
+
+HEURE_SOIR = 21
+
+
+def _noter_journal(lot, titre_id, type_, label, jour, rang=0):
+    """Ajoute une ligne au journal, au jour où c'était vu : maintenant pour
+    aujourd'hui, le soir pour un autre jour (``rang`` garde l'ordre des épisodes
+    d'une même soirée). Sans jour, le journal n'en parle pas."""
+    if jour is None:
+        return
+    cree = None
+    if jour != date.today().isoformat():
+        cree = int(datetime.combine(date.fromisoformat(jour), dtime(HEURE_SOIR)).timestamp()) + rang
+    lot.ajoute("journal", db.log_event(titre_id, type_, label, cree))
+
+
 # --- visionnages de films --------------------------------------------------
 @bp.post("/title/<int:titre_id>/watch")
 @auth.login_required
@@ -260,19 +295,17 @@ def add_watch(titre_id):
         # Une série se suit par épisode : un « visionnage » global fausserait
         # les statistiques (il comptait comme un film revu).
         return jsonify(error="Pour une série, marque les épisodes vus."), 400
-    data = request.get_json(silent=True) or {}
-    raw = str(data.get("date") or "").strip()
     try:
-        jour = date.fromisoformat(raw[:10]).isoformat() if raw else date.today().isoformat()
-    except ValueError:
-        return jsonify(error="Date invalide (AAAA-MM-JJ)."), 400
+        jour = _jour_vu(request.get_json(silent=True))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
     lot = undo.Lot()
     with db.ensemble():
         lot.colonnes("titres", titre_id, ["statut"])
         lot.ajoute("visionnages", db.run("INSERT INTO visionnages (titre_id, date, cree) "
                                          "VALUES (?,?,?)", (titre_id, jour, int(time.time()))))
         db.run("UPDATE titres SET statut = 'vu' WHERE id = ?", (titre_id,))
-        lot.ajoute("journal", db.log_event(titre_id, "film"))
+        _noter_journal(lot, titre_id, "film", "", jour)
     return _fait(titre_id, lot)
 
 
@@ -312,13 +345,13 @@ def _set_episode(ep_id, vu):
 EP_ACTIONS = ("seen", "revu", "remove", "unmark")
 
 
-def _apply_ep(ep, action):
-    """Applique une action à un épisode, renvoie True s'il a changé :
+def _apply_ep(ep, action, jour=None):
+    """Applique une action à un épisode, renvoie True s'il a changé (``jour`` : quand
+    il a été vu, None = date inconnue) :
     - ``seen`` : le marque vu (×1) SANS incrémenter s'il l'était déjà ;
     - ``revu`` : le marque vu (×1), ou ajoute un visionnage s'il l'était déjà (×N+1) ;
     - ``remove`` : retire un visionnage (×N-1) ; à 0 l'épisode redevient non vu ;
     - ``unmark`` : le décoche entièrement (×0)."""
-    today = date.today().isoformat()
     if action == "unmark":
         if not ep["vu"] and not ep["nb_vues"]:
             return False
@@ -338,11 +371,13 @@ def _apply_ep(ep, action):
             return False
         db.run("UPDATE episodes SET vu = 1, "
                "nb_vues = CASE WHEN nb_vues < 1 THEN 1 ELSE nb_vues END, "
-               "derniere_vue = ? WHERE id = ?", (today, ep["id"]))
+               "derniere_vue = ? WHERE id = ?", (jour, ep["id"]))
     else:  # revu (marque ou +1)
         nb = (ep["nb_vues"] or 0) + 1 if ep["vu"] else 1
-        db.run("UPDATE episodes SET vu = 1, nb_vues = ?, derniere_vue = ? WHERE id = ?",
-               (nb, today, ep["id"]))
+        # Revu un jour plus ancien que le dernier visionnage : celui-ci reste.
+        db.run("UPDATE episodes SET vu = 1, nb_vues = ?, "
+               "derniere_vue = NULLIF(MAX(COALESCE(derniere_vue, ''), ?), '') WHERE id = ?",
+               (nb, jour or "", ep["id"]))
     return True
 
 
@@ -354,25 +389,46 @@ def toggle_episode(ep_id):
                "FROM episodes WHERE id = ?", (ep_id,))
     if not ep or not _owns(ep["titre_id"]):
         return jsonify(error="Épisode introuvable."), 404
-    action = (request.get_json(silent=True) or {}).get("action", "revu")
+    return _action_episode(ep["titre_id"], ep)
+
+
+def _action_episode(titre_id, ep):
+    """Applique l'action demandée à un épisode, journalise, et renvoie la
+    progression de la série + un jeton « Annuler »."""
+    corps = request.get_json(silent=True) or {}
+    action = corps.get("action", "revu")
     if action not in EP_ACTIONS:
         return jsonify(error="Action inconnue."), 400
-    return _action_episode(ep["titre_id"], ep, action)
-
-
-def _action_episode(titre_id, ep, action):
-    """Applique l'action à un épisode, journalise, et renvoie la progression de
-    la série + un jeton « Annuler »."""
+    try:
+        jour = _jour_vu(corps)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
     lot = undo.Lot()
     with db.ensemble():
-        lot.episodes(titre_id, {ep["id"]})
-        lot.colonnes("titres", titre_id, ["statut"])
         # Journal seulement si l'épisode a vraiment changé (un « seen » sur un
         # épisode déjà vu ne crée plus de doublon dans l'historique).
-        if _apply_ep(ep, action) and action in ("seen", "revu"):
-            lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(ep)))
-        _refresh_serie_statut(titre_id)
+        _marquer(titre_id, [ep], action, lot, jour, detail=True)
     return _fait(titre_id, lot, serie=_progression(titre_id))
+
+
+def _marquer(titre_id, eps, action, lot, jour, detail=False):
+    """Marque des épisodes et remet le statut de la série à jour ; retient de quoi
+    annuler. ``detail`` : une ligne de journal par épisode. Voir ou revoir un
+    épisode ramène dans « Reprendre » une série mise de côté ou abandonnée.
+    Renvoie le nombre d'épisodes changés."""
+    lot.episodes(titre_id, {e["id"] for e in eps})
+    lot.colonnes("titres", titre_id, ["statut", "rangement", "rangement_le"])
+    touches = 0
+    for e in eps:
+        if not _apply_ep(e, action, jour):
+            continue
+        if detail and action in ("seen", "revu"):
+            _noter_journal(lot, titre_id, "episode", _ep_label(e), jour, touches)
+        touches += 1
+    if touches and action in ("seen", "revu"):
+        db.run("UPDATE titres SET rangement = NULL WHERE id = ?", (titre_id,))
+    _refresh_serie_statut(titre_id)
+    return touches
 
 
 @bp.post("/title/<int:titre_id>/episode/<int:saison>/<int:numero>/toggle")
@@ -389,10 +445,7 @@ def toggle_episode_num(titre_id, saison, numero):
     )
     if not ep:
         return jsonify(error="Épisode introuvable."), 404
-    action = (request.get_json(silent=True) or {}).get("action", "revu")
-    if action not in EP_ACTIONS:
-        return jsonify(error="Action inconnue."), 400
-    return _action_episode(titre_id, ep, action)
+    return _action_episode(titre_id, ep)
 
 
 @bp.post("/title/<int:titre_id>/mark-upto")
@@ -407,19 +460,52 @@ def mark_upto(titre_id):
         cible = (int(data["saison"]), int(data["numero"]))
     except (KeyError, TypeError, ValueError):
         return jsonify(error="Épisode invalide."), 400
+    try:
+        jour = _jour_vu(data)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
     eps = [e for e in _episodes_serie(titre_id)
            if e["diffuse"] and not e["vu"] and (e["saison"], e["numero"]) <= cible]
     if not eps:
         return jsonify(error="Rien à marquer : tout est déjà vu jusqu'ici."), 400
     lot = undo.Lot()
     with db.ensemble():
-        lot.episodes(titre_id, {e["id"] for e in eps})
-        lot.colonnes("titres", titre_id, ["statut"])
-        for e in eps:
-            if _apply_ep(e, "seen"):
-                lot.ajoute("journal", db.log_event(titre_id, "episode", _ep_label(e)))
-        _refresh_serie_statut(titre_id)
+        _marquer(titre_id, eps, "seen", lot, jour, detail=True)
     return _fait(titre_id, lot, touches=len(eps), serie=_progression(titre_id))
+
+
+@bp.post("/title/<int:titre_id>/suite")
+@auth.login_required
+def mark_suite(titre_id):
+    """« J'en ai vu 5 hier soir » : marque les ``nombre`` prochains épisodes, au jour
+    ``date`` (AAAA-MM-JJ, aujourd'hui par défaut). Série déjà vue en entier : ce
+    sont les prochains à revoir."""
+    if not _owns(titre_id):
+        return jsonify(error="Titre introuvable."), 404
+    data = request.get_json(silent=True) or {}
+    try:
+        nombre = int(data.get("nombre"))
+    except (TypeError, ValueError):
+        nombre = 0
+    if nombre < 1:
+        return jsonify(error="Indique combien d'épisodes."), 400
+    try:
+        jour = _jour_vu(data)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    diffuses = [e for e in _episodes_serie(titre_id) if e["diffuse"]]
+    eps, action = [e for e in diffuses if not e["vu"]], "seen"
+    if not eps and diffuses:
+        maxi = max(e["nb_vues"] or 0 for e in diffuses)
+        eps, action = [e for e in diffuses if (e["nb_vues"] or 0) < maxi] or diffuses, "revu"
+    eps = eps[:nombre]
+    if not eps:
+        return jsonify(error="Aucun épisode déjà diffusé à marquer."), 400
+    lot = undo.Lot()
+    with db.ensemble():
+        touches = _marquer(titre_id, eps, action, lot, jour, detail=True)
+    return _fait(titre_id, lot, touches=touches, serie=_progression(titre_id),
+                 premier=[eps[0]["saison"], eps[0]["numero"]], dernier=[eps[-1]["saison"], eps[-1]["numero"]])
 
 
 def _progression(titre_id):
@@ -430,7 +516,7 @@ def _progression(titre_id):
     if not row:
         return None
     annotate_series_progress([row])
-    return {k: row.get(k) for k in ("statut", "vus_ep", "total_ep", "next_saison",
+    return {k: row.get(k) for k in ("statut", "rangement", "vus_ep", "total_ep", "next_saison",
                                     "next_numero", "next_nom", "next_duree", "revoit",
                                     "a_venir", "nb_vues")}
 
@@ -466,9 +552,14 @@ def _mark_groupe(titre_id, saison=None):
         return jsonify(error="Titre introuvable."), 404
     if serie["type"] != "serie":
         return jsonify(error="Ce titre est un film : enregistre plutôt un visionnage."), 400
-    action = _mark_action(request.get_json(silent=True))
+    corps = request.get_json(silent=True)
+    action = _mark_action(corps)
     if action not in EP_ACTIONS:
         return jsonify(error="Action inconnue."), 400
+    try:
+        jour = _jour_vu(corps)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
     eps = [e for e in _episodes_serie(titre_id) if saison is None or e["saison"] == saison]
     if action in ("seen", "revu"):
         # On ne coche que ce qui est déjà sorti : les épisodes à venir restent
@@ -478,23 +569,18 @@ def _mark_groupe(titre_id, saison=None):
             return jsonify(error="Aucun épisode déjà diffusé à marquer."), 400
     lot = undo.Lot()
     with db.ensemble():
-        touches = marquer_groupe(titre_id, eps, action, lot, saison)
+        touches = marquer_groupe(titre_id, eps, action, lot, saison, jour)
     return _fait(titre_id, lot if touches else undo.Lot(), touches=touches,
                  serie=_progression(titre_id))
 
 
-def marquer_groupe(titre_id, eps, action, lot, saison=None):
+def marquer_groupe(titre_id, eps, action, lot, saison=None, jour=None):
     """Marque des épisodes (toute la série, ou une saison), note l'historique et
     de quoi annuler dans ``lot``. Renvoie le nombre d'épisodes changés."""
-    lot.episodes(titre_id, {e["id"] for e in eps})
-    lot.colonnes("titres", titre_id, ["statut"])
-    touches = sum(1 for e in eps if _apply_ep(e, action))
-    _refresh_serie_statut(titre_id)
+    touches = _marquer(titre_id, eps, action, lot, jour)
     if touches and action in ("seen", "revu"):
-        if saison is None:
-            lot.ajoute("journal", db.log_event(titre_id, "serie", "Série entière"))
-        else:
-            lot.ajoute("journal", db.log_event(titre_id, "saison", f"Saison {saison}"))
+        _noter_journal(lot, titre_id, "serie" if saison is None else "saison",
+                       "Série entière" if saison is None else f"Saison {saison}", jour)
     return touches
 
 

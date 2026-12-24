@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS titres (
     statut        TEXT DEFAULT 'a_voir',         -- vu|a_voir|en_cours
     favori        INTEGER DEFAULT 0,
     ajout_manuel  INTEGER DEFAULT 0,
+    rangement     TEXT,                          -- séries en cours : cote|abandon|actif (choix fait à la main)
+    rangement_le  INTEGER,                       -- quand ce choix a été fait
     date_ajout    INTEGER,
     maj           INTEGER,
     UNIQUE(compte_id, tmdb_id, type)
@@ -125,6 +127,40 @@ CREATE TABLE IF NOT EXISTS alertes (
     vue      INTEGER DEFAULT 0,
     cree     INTEGER,
     UNIQUE(titre_id, canal)
+);
+
+-- Titres à ne plus proposer : « pas intéressé » (non), ou passé dans Swipe (passe).
+CREATE TABLE IF NOT EXISTS ecartes (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    compte_id INTEGER NOT NULL REFERENCES comptes(id) ON DELETE CASCADE,
+    tmdb_id   INTEGER NOT NULL,
+    type      TEXT NOT NULL,                     -- 'film' | 'serie'
+    titre     TEXT,
+    affiche   TEXT,
+    raison    TEXT DEFAULT 'non',                -- 'non' | 'passe'
+    cree      INTEGER,
+    UNIQUE(compte_id, tmdb_id, type)
+);
+
+-- Acteurs et réalisateurs suivis : leurs prochains films arrivent dans Futur.
+CREATE TABLE IF NOT EXISTS personnes_suivies (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    compte_id INTEGER NOT NULL REFERENCES comptes(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL,                  -- identifiant TMDB
+    nom       TEXT,
+    photo     TEXT,
+    metier    TEXT,
+    notifier  INTEGER DEFAULT 0,                 -- 1 = prévenir à la sortie de ses films
+    cree      INTEGER,
+    UNIQUE(compte_id, person_id)
+);
+
+-- Sorties déjà annoncées grâce à une personne suivie (une seule fois par film).
+CREATE TABLE IF NOT EXISTS sorties_envoyees (
+    compte_id INTEGER NOT NULL REFERENCES comptes(id) ON DELETE CASCADE,
+    tmdb_id   INTEGER NOT NULL,
+    cree      INTEGER,
+    PRIMARY KEY (compte_id, tmdb_id)
 );
 
 CREATE TABLE IF NOT EXISTS journal (
@@ -344,6 +380,10 @@ def _migrate(conn):
         conn.execute("ALTER TABLE titres ADD COLUMN nb_saisons INTEGER")
     if "affiche_url" not in cols:
         conn.execute("ALTER TABLE titres ADD COLUMN affiche_url TEXT")
+    # Séries mises de côté ou abandonnées (v31.3).
+    if "rangement" not in cols:
+        conn.execute("ALTER TABLE titres ADD COLUMN rangement TEXT")
+        conn.execute("ALTER TABLE titres ADD COLUMN rangement_le INTEGER")
     ep_cols = {r[1] for r in conn.execute("PRAGMA table_info(episodes)")}
     if "notifie" not in ep_cols:
         conn.execute("ALTER TABLE episodes ADD COLUMN notifie INTEGER DEFAULT 0")
@@ -473,11 +513,11 @@ def rollback_open():
         conn.rollback()
 
 
-def log_event(titre_id, type_, label=""):
-    """Ajoute une entrée au journal de visionnage (date + heure = maintenant) et
-    renvoie son id (pour pouvoir l'annuler)."""
+def log_event(titre_id, type_, label="", cree=None):
+    """Ajoute une entrée au journal de visionnage (date + heure = maintenant, ou
+    ``cree``) et renvoie son id (pour pouvoir l'annuler)."""
     return run("INSERT INTO journal (titre_id, type, label, cree) VALUES (?,?,?,?)",
-               (titre_id, type_, label, int(time.time())))
+               (titre_id, type_, label, cree or int(time.time())))
 
 
 def get_setting(cle, default=None):
