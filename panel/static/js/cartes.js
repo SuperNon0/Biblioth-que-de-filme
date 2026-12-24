@@ -14,10 +14,11 @@ const TITRES = new Map();
 const ETAT_LOCAL = {
   lid: null, statut: null, favori: false, nb_vues: 0, date_ajout: null, vu_le: null,
   total_ep: 0, vus_ep: 0, next_saison: null, next_numero: null, next_nom: null,
-  next_duree: null, revoit: false, a_venir: 0, prochaine_diffusion: null, dispo: null,
+  next_duree: null, revoit: false, a_venir: 0, prochaine_diffusion: null, dispo: null, dispos: null,
+  rangement: null,     // série en cours mise de côté (« cote ») ou abandonnée (« abandon »)
 };
 const INFOS_TITRE = ["tmdb_id", "type", "titre", "annee", "affiche", "fond", "note_tmdb",
-  "genres", "date_sortie", "nb_saisons", "resume", "alerte", "personnage"];
+  "genres", "date_sortie", "nb_saisons", "resume", "alerte", "personnage", "duree"];
 
 /* Même forme qu'un titre vienne de la bibliothèque (id local) ou de TMDB
    (local_id quand il y est déjà). */
@@ -63,6 +64,20 @@ const titreDe = (el) => {
 const memeTitre = (a, b) => a === b || (a.lid && a.lid === b.lid)
   || (!!a.tmdb_id && a.tmdb_id === b.tmdb_id && a.type === b.type);
 
+/* « Pas intéressé » : ces titres ne sont plus proposés. Le serveur les retire de
+   ses réponses ; ici, ils disparaissent aussi de ce qui est déjà à l'écran (ou
+   gardé en mémoire), sur l'accueil et dans Découvrir. */
+const ECARTES = new Set(cacheGet("ecartes") || []);
+const cleEcarte = (t) => `${t.type === "serie" ? "s" : "f"}${t.tmdb_id}`;
+const estEcarte = (t) => !t.lid && ECARTES.has(cleEcarte(t));
+function noterEcarte(t, on) {
+  const k = cleEcarte(t);
+  if (on) ECARTES.add(k); else ECARTES.delete(k);
+  cacheSet("ecartes", [...ECARTES].slice(-300));
+  majCartes(t);
+  signaler("ecarte", { titre: t, on });
+}
+
 const libType = (t) => t.type === "serie" ? "Série" : "Film";
 const noteTxt = (n) => n ? Number(n).toFixed(1).replace(".", ",") : "";
 const aVenir = (iso) => !!iso && iso.slice(0, 10) > isoLocal();
@@ -71,6 +86,9 @@ const dejaVu = (t) => t.statut === "vu" || (t.type === "film" && t.nb_vues > 0);
 /* Ligne d'info sous l'affiche (C2, C4) : épisode à voir, date de sortie… */
 function legendeCarte(t) {
   if (t.type === "serie" && t.lid && t.total_ep) {
+    if (t.rangement) {
+      return { cls: "", txt: `${t.rangement === "abandon" ? "Abandonnée" : "De côté"} · ${t.vus_ep} / ${t.total_ep}` };
+    }
     if (t.next_saison && (t.vus_ep > 0 || t.revoit)) {
       return { cls: "p", txt: (t.revoit ? "↻ " : "") + codeEp(t.next_saison, t.next_numero)
         + (t.revoit ? "" : ` · ${t.vus_ep} / ${t.total_ep}`) };
@@ -95,6 +113,7 @@ function legendeCarte(t) {
 function etiquetteStatut(t) {
   if (t.statut === "vu") return t.type === "serie" ? "série vue" : "vu";
   if (t.statut === "a_voir") return "à voir";
+  if (t.rangement) return t.rangement === "abandon" ? "abandonnée" : "de côté";
   if (t.statut === "en_cours") return "en cours";
   return "";
 }
@@ -137,7 +156,7 @@ function htmlCarte(t, o = {}) {
   const cloche = o.cloche && t.type === "film"
     ? `<button type="button" class="po-cloche${t.alerte ? " on" : ""}" data-cloche aria-pressed="${t.alerte ? "true" : "false"}"
         aria-label="${t.alerte ? "Retirer l'alerte de sortie" : "M'alerter à la sortie"}">${ic(t.alerte ? "bellon" : "bell")}</button>` : "";
-  return `<div class="po" data-k="${cleDe(t)}"${o.cloche ? ' data-o="c"' : ""} tabindex="0" role="button" aria-label="${esc(aria)}">
+  return `<div class="po${estEcarte(t) ? " ecarte" : ""}" data-k="${cleDe(t)}"${o.cloche ? ' data-o="c"' : ""} tabindex="0" role="button" aria-label="${esc(aria)}">
     <div class="po-img">${img}${badgesCarte(t, o)}${cloche}
       <button type="button" class="po-more" data-more tabindex="-1" aria-label="Actions">${ic("dots", "s18")}</button>
       <span class="po-sel" aria-hidden="true">${ic("check", "s16")}</span></div>
@@ -150,7 +169,7 @@ const htmlCartes = (items, o) => (items || []).map((it) => htmlCarte(retenir(it)
 function htmlLigne(t) {
   const lg = legendeCarte(t);
   const statut = etiquetteStatut(t);
-  const etat = statut ? `<span class="etat ${esc(t.statut)}">${t.statut === "vu" ? ic("check", "s16") : ""}${esc(statut)}</span>` : "";
+  const etat = statut ? `<span class="etat ${esc(t.rangement ? "" : t.statut)}">${t.statut === "vu" ? ic("check", "s16") : ""}${esc(statut)}</span>` : "";
   return `<div class="lt" data-k="${cleDe(t)}" tabindex="0" role="button" aria-label="${esc([t.titre, t.annee, statut].filter(Boolean).join(", "))}">
     <span class="po-sel" aria-hidden="true">${ic("check", "s16")}</span>
     <div class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy" decoding="async">` : ""}</div>

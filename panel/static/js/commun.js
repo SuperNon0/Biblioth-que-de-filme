@@ -270,9 +270,10 @@ function toast(message, opts = {}) {
 /* ---------------------------------------------------- préférences d'affichage */
 /* Couleur et thème : Apparence commune (tous les sites). Ici, seulement ce qui
    est propre à Ciné : taille des affiches, titres sous les affiches, vue de la
-   bibliothèque, carte « Reprendre », rangées de l'accueil. */
+   bibliothèque, carte « Reprendre », rangées de l'accueil, ce qui n'est plus
+   proposé (masquer) et le sens de Swipe (le côté de « J'aime »). */
 const PREFS = Object.assign({ affiche: "m", legendes: true,
-  vue_biblio: "grille", reprendre: "carte", rangees: [] }, CT.prefs || {});
+  vue_biblio: "grille", reprendre: "carte", rangees: [], masquer: "tout", swipe_sens: "gauche" }, CT.prefs || {});
 
 function appliquerPrefs() {
   const h = document.documentElement;

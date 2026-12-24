@@ -44,6 +44,7 @@ const Nav = {
       return;
     }
     const change = page !== this.page;
+    if (change) deplierBarre();
     if (change && this.page) this._defil[this.page] = scrollY;
     if (change) {
       $$(".page").forEach((p) => p.classList.toggle("on", p.dataset.page === page));
@@ -80,6 +81,29 @@ const Nav = {
     }, { url: `#${page}/${sous}`, vue: true });
   },
 };
+
+/* Sur téléphone, les boutons d'une page (.barre-p) restent collés en haut, sous
+   la barre commune ; ils se replient quand on descend et reviennent dès qu'on
+   remonte, pour laisser la place aux affiches. */
+const deplierBarre = () => document.documentElement.classList.remove("barre-repliee");
+{
+  let y0 = 0;
+  addEventListener("scroll", () => {
+    const y = scrollY, d = y - y0;
+    if (Math.abs(d) < 6) return;
+    y0 = y;
+    const saisit = document.activeElement && document.activeElement.closest(".barre-p input");
+    document.documentElement.classList.toggle("barre-repliee", d > 0 && y > 120 && !saisit);
+  }, { passive: true });
+  const mesurer = () => {
+    const h = $(".top")?.getBoundingClientRect().height || 0;
+    document.documentElement.style.setProperty("--haut", `${Math.round(h)}px`);
+  };
+  mesurer();
+  // La barre commune prend sa taille quand le hub l'a remplie.
+  if (window.ResizeObserver && $(".top")) new ResizeObserver(mesurer).observe($(".top"));
+  else addEventListener("resize", plusTard(mesurer, 150));
+}
 
 /* Allume, dans la barre commune, le menu de la page ouverte ; sur une liste
    ouverte (#listes/12), c'est elle qui s'allume dans « Mes listes ». */
@@ -144,6 +168,7 @@ const COMMANDES = [
   { t: "Apparence", s: "Couleur d'accent, thème clair ou sombre", i: "palette", mots: "couleur theme sombre clair", f: () => Nav.lien("parametres", "apparence") },
   { t: "Affichage", s: "Taille des affiches, page d'accueil", i: "grid", mots: "affiches accueil rangees", f: () => Nav.lien("parametres", "affichage") },
   { t: "Mes plateformes", s: "Tes abonnements de streaming", i: "tv", si: () => SUPER_ADMIN, f: () => Nav.lien("parametres", "plateformes") },
+  { t: "Swipe", s: "Un titre à la fois : j'aime, je passe", i: "swipe", mots: "tinder hasard decouvrir trier", f: () => ouvrirSwipe() },
   { t: "Que regarder ?", s: "Au hasard dans « À voir plus tard »", i: "dice", mots: "hasard roulette", f: () => ouvrirRoulette("library") },
   { t: "Ajouter un titre absent de TMDB", s: "Ajout manuel", i: "edit", mots: "manuel", f: () => ajoutManuel() },
   { t: "Bibliothèque", i: "lib", f: () => Nav.lien("bibliotheque") },
@@ -203,7 +228,7 @@ function ouvrirPalette(texte = "") {
         <span class="tx"><b>${esc(p.nom)}</b><span>${esc([p.metier, (p.connu_pour || []).join(", ")].filter(Boolean).join(" · "))}</span></span></button>`;
     }
     const t = it.t;
-    const etq = t.statut ? `<span class="etq ${t.statut}">${esc(etiquetteStatut(t))}</span>`
+    const etq = t.statut ? `<span class="etq ${t.rangement ? "" : t.statut}">${esc(etiquetteStatut(t))}</span>`
       : `<span class="etq" data-ajout="${i}" role="button" title="Ajouter à « À voir plus tard »">${ic("plus", "s16")}À voir</span>`;
     const lg = legendeCarte(t);
     return `<button type="button" class="pal-it${on}" role="option" data-cle="${cleDe(t)}" data-i="${i}"><span class="mini">${t.affiche ? `<img src="${posterSrc(t.affiche)}" alt="" loading="lazy">` : ""}</span>
@@ -239,7 +264,7 @@ function ouvrirPalette(texte = "") {
       .slice(0, nq ? 4 : 6).map((c) => ({ k: "cmd", c }));
     const biblio = MaBiblio.titres || [];
     locaux = nq ? biblio.filter((t) => sansAccents(t.titre).includes(nq)).slice(0, 6)
-      : biblio.filter((t) => t.statut === "en_cours").slice(0, 4);
+      : biblio.filter((t) => t.statut === "en_cours" && !t.rangement).slice(0, 4);
     groupes = [
       { t: nq ? "Ta bibliothèque" : "En cours", i: "lib", items: locaux.map((t) => ({ k: "t", t })) },
       { t: "Raccourcis", i: "zap", items: cmds },

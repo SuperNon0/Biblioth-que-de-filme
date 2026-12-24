@@ -14,6 +14,7 @@
   --cols: 3; --po-gap: 10px; --po-min: 156px;
   --img-voile: rgba(8, 10, 14, .72); --img-voile-l: rgba(8, 10, 14, .45); --img-pin: rgba(0, 0, 0, .5);
   --img-trait: rgba(255, 255, 255, .07); --coeur: #ff8fa3; --fi-voile-h: rgba(0, 0, 0, .3);
+  --img-fondu: linear-gradient(180deg, transparent 50%, rgba(8, 10, 14, .6) 72%, rgba(8, 10, 14, .94));
   --sh-po: 0 14px 30px rgba(0, 0, 0, .35); --sh-aff: 0 12px 30px rgba(0, 0, 0, .45); --sh-aff-l: 0 18px 40px rgba(0, 0, 0, .55);
 }
 /* Taille des affiches (Paramètres → Affichage) : 4, 3 ou 2 par ligne sur téléphone. */
@@ -24,9 +25,45 @@
 /* ------------------------------------------------------- mise en page */
 
 .vide svg.i { width: 34px; height: 34px; color: var(--line2); }
+.vide .btn svg.i { width: 18px; height: 18px; color: inherit; }
+/* Texte pour les lecteurs d'écran seulement. */
+.lu { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Titre refusé (« Pas intéressé ») : retiré de ce qui est proposé, estompé ailleurs. */
+.po.ecarte .po-img { opacity: .4; }
+#acc-rangees .po.ecarte, #dec-resultats .po.ecarte, .fiche [data-extra="similaires"] .po.ecarte, .roulette .po.ecarte { display: none; }
 
-/* Téléphone : le titre et son bouton en haut, le choix Tout / Films / Séries dessous. */
-@media (max-width: 639px) { #p-accueil .page-h .seg { order: 3; flex: 1 1 100%; } }
+/* Téléphone : le titre et ses boutons en haut, le choix Tout / Films / Séries et Swipe dessous. */
+@media (max-width: 639px) {
+  #p-accueil .page-h .seg { order: 3; flex: 1 1 60%; }
+  #p-accueil .page-h .b-swipe { order: 4; height: 42px; }
+}
+/* Montré seulement au doigt (téléphone) ou seulement sur grand écran. */
+@media (max-width: 759px) { .si-large { display: none !important; } }
+@media (min-width: 760px) { .si-tel { display: none !important; } }
+.b-filtres .pastille { min-width: 18px; height: 18px; border-radius: 99px; background: var(--accent); color: var(--ink); font: 600 10.5px/18px var(--f-mono); text-align: center; padding: 0 5px; }
+/* Boutons d'une page sur téléphone : deux lignes, collées en haut, qui se replient
+   en descendant (navigation.js) pour laisser la place aux affiches. */
+@media (max-width: 759px) {
+  .barre-p {
+    position: sticky; top: var(--haut, 0px); z-index: 20; background: var(--bg); transition: transform .22s var(--ease); margin: 0 calc(-1 * var(--pad)) 6px; padding: 6px var(--pad) 0;
+  }
+  .barre-repliee .barre-p { transform: translateY(calc(-100% - 2px)); }
+  .barre-p .outils, .barre-p .page-h { flex-wrap: nowrap; gap: 8px; margin: 0 0 10px; }
+  .barre-p .outils .champ { flex: 1 1 0; }
+  .barre-p .filtres-l { margin: 0; padding-bottom: 8px; }
+  .barre-p .filtres-l .chips { margin: 0 calc(-1 * var(--pad)); padding-inline: var(--pad); }
+  .barre-p .b-filtres, .barre-p .b-hasard { position: relative; width: 42px; height: 42px; padding: 0; flex: none; }
+  .barre-p .b-filtres .lib, .barre-p .b-hasard .lib { display: none; }
+  .barre-p .b-filtres .pastille { position: absolute; top: -5px; right: -5px; }
+  .barre-p .b-swipe { height: 42px; flex: none; }
+  .barre-p .ib { width: 42px; height: 42px; }
+  .barre-p .page-h .seg { flex: 1; }
+  /* Le nom de la page est déjà allumé dans la barre du bas. */
+  #p-bibliotheque .page-h, #p-decouvrir .page-t { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (prefers-reduced-motion: reduce) { .barre-p { transition: none; } }
+.dec-caches { text-align: center; margin: 12px 0 0; }
+.dec-caches[hidden] { display: none; }
 
 /* ------------------------------------------------------------ affiches */
 .grille { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 14px var(--po-gap); }
@@ -309,6 +346,16 @@
 .ep.hl { background: var(--acc-dim); }
 .ep.hl .nb { color: var(--accent); }
 .ep.choisi { background: var(--acc-dim); }
+/* Glisser un épisode (series.js) : son contenu suit le doigt, le mot apparaît derrière. */
+.ep { touch-action: pan-y; }
+.ep > * { transition: transform .22s var(--ease); }
+.ep.glisse { background: var(--surface); overflow: hidden; }
+.ep.glisse > * { transform: translateX(var(--dx, 0)); transition: none; }
+.ep.glisse::after { content: attr(data-mot); position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.ep.glisse[data-sens="d"]::after { left: 14px; }
+.ep.glisse[data-sens="g"]::after { right: 14px; }
+.ep.glisse.pret { background: var(--acc-dim); }
+.ep.glisse.pret::after { color: var(--accent); }
 .ep .plus { color: var(--muted); width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; flex: none; }
 .ep .plus:hover { color: var(--text); background: var(--surface); }
 .eps-futurs { border-top: 1px dashed var(--line2); }
@@ -319,6 +366,20 @@
 .annonce { border: 1px dashed var(--line2); border-radius: 14px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; margin-bottom: 10px; color: var(--soft); font-size: 13.5px; }
 .annonce svg.i { color: var(--accent); }
 .annonce b { color: var(--text); }
+.annonce > span { flex: 1; min-width: 0; }
+.serie-act.haut { margin: 0 0 12px; }
+/* « J'en ai vu plusieurs » et « Et maintenant ? ». */
+.plu-t { margin: -4px 0 14px; }
+.plu-n { display: flex; align-items: center; justify-content: center; gap: 22px; }
+.plu-n .ib { width: 48px; height: 48px; border-radius: 50%; }
+.plu-n .ib:disabled { opacity: .4; }
+.plu-c { min-width: 92px; text-align: center; }
+.plu-c b { display: block; font-family: var(--f-title); font-weight: 400; font-size: calc(46px * var(--t-scale)); line-height: 1; }
+.plu-c span { font-size: 12.5px; color: var(--muted); }
+.plu-a { text-align: center; font-size: 13.5px; line-height: 1.5; color: var(--soft); margin: 12px 0 16px; min-height: 40px; }
+.plu-a b { color: var(--text); }
+.plu-j { margin-top: 12px; }
+.ens-g { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .serie-act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .temps-serie { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--soft); margin-bottom: 12px; }
 .temps-serie b { color: var(--text); }
@@ -356,7 +417,64 @@
 .fi-act .btn.croit .lib { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 760px) { .fi-act { left: 50%; right: auto; width: min(680px, calc(100vw - 48px)); transform: translateX(-50%); } }
 
+/* -------------------------------------------------------------- Swipe */
+/* Sous la fiche (60), qui s'ouvre par-dessus. */
+.swipe {
+  position: fixed; inset: 0; z-index: 55; background: var(--bg); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); gap: 12px;
+  touch-action: none; overflow: hidden; overscroll-behavior: contain; animation: fiche-in .28s var(--ease);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.swipe.sort { animation: fiche-out .2s ease-in forwards; }
+.sw-haut { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 480px; margin: 0 auto; }
+.sw-haut .seg { flex: 1; min-width: 0; }
+.sw-scene { position: relative; min-height: 0; }
+.sw-pile, .sw-vol { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+.sw-vol { pointer-events: none; }
+.sw-carte {
+  grid-area: 1 / 1; position: relative; height: min(100%, calc((100vw - 32px) * 1.5), 720px); aspect-ratio: 2 / 3; border-radius: 20px; overflow: hidden;
+  background: var(--img-bg); box-shadow: var(--sh-po); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transition: transform .3s var(--ease), opacity .25s; will-change: transform; outline: 0;
+}
+.sw-carte:active { cursor: grabbing; }
+.sw-carte.dessous { transform: scale(.94); box-shadow: none; pointer-events: none; }
+.sw-carte:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.sw-carte .af { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.sw-carte::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--img-fondu); box-shadow: inset 0 0 0 1px var(--img-trait); pointer-events: none; }
+.sw-carte.sk::after { display: none; }
+.sw-info { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: 16px; color: var(--on-img); pointer-events: none; }
+.sw-info .k { font: 600 10.5px/1.3 var(--f-mono); letter-spacing: .1em; text-transform: uppercase; opacity: .85; }
+.sw-info h2 { font-family: var(--f-title); font-weight: 400; font-size: calc(27px * var(--t-scale)); line-height: 1.05; margin-top: 5px; text-wrap: balance; overflow-wrap: anywhere; }
+.sw-info .mt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; min-height: 26px; font-size: 13.5px; }
+.sw-info .note { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.sw-info .pl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.sw-info .pl img { width: 24px; height: 24px; border-radius: 7px; }
+.sw-tampon {
+  position: absolute; z-index: 2; top: 16px; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: 99px; opacity: 0;
+  font-weight: 700; font-size: 15px; background: var(--accent); color: var(--ink); pointer-events: none;
+}
+.sw-tampon.non { background: var(--img-voile); color: var(--on-img); }
+/* Le mot s'affiche du côté qui quitte l'écran en dernier. */
+.swipe .sw-tampon[data-t="aimer"] { left: 16px; }
+.swipe .sw-tampon[data-t="passer"] { right: 16px; }
+.swipe.aime-g .sw-tampon[data-t="aimer"] { left: auto; right: 16px; }
+.swipe.aime-g .sw-tampon[data-t="passer"] { right: auto; left: 16px; }
+.sw-tampon[data-t="fiche"] { left: 50%; transform: translateX(-50%); }
+.sw-act { display: flex; justify-content: space-between; align-items: flex-end; gap: 4px; width: 100%; max-width: 420px; margin: 0 auto; }
+.sw-act button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--soft); white-space: nowrap; }
+.sw-act .rond { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--card); border: 1px solid var(--line2); color: var(--text); transition: transform .12s var(--ease); }
+.sw-act .grand .rond { width: 60px; height: 60px; }
+.sw-act .grand .rond svg.i { width: 26px; height: 26px; }
+.sw-act .oui .rond { background: var(--accent); border-color: transparent; color: var(--ink); }
+.sw-act button:active .rond { transform: scale(.92); }
+.sw-act button:disabled { opacity: .4; }
+.sw-act .n { display: inline-flex; align-items: center; gap: 2px; }
+.sw-act .n svg.i { width: 13px; height: 13px; color: var(--muted); }
+.swipe .vide { grid-area: 1 / 1; }
+@media (prefers-reduced-motion: reduce) { .sw-carte { transition: opacity .2s; } .sw-carte.dessous { transform: none; } }
+
 /* Page d'une personne. */
+.perso-act { margin-top: 16px; }
+#fut-suivis { margin-bottom: 8px; }
 .perso-h { display: flex; gap: 16px; align-items: flex-end; }
 .perso-h .ph { width: 96px; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--img-bg); flex: none; box-shadow: var(--shadow-s); }
 .perso-h .ph img { width: 100%; height: 100%; object-fit: cover; }
@@ -377,6 +495,7 @@
 /* « Que regarder ? » (roulette). */
 .roul-intro { margin: -4px 0 12px; }
 .roul-type { max-width: 280px; margin-bottom: 14px; }
+.roul-b { gap: 8px; flex-wrap: wrap; }
 /* Ajout manuel. */
 .am-l { gap: 10px; align-items: flex-end; }
 .am-l > .seg { flex: 1 1 150px; }
@@ -465,6 +584,8 @@
 .ord .ck { width: 26px; height: 26px; }
 .preset { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-top: 1px solid var(--line); }
 .preset:first-child { border-top: 0; }
+.preset .mini { width: 36px; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; flex: none; background: var(--img-bg); }
+.preset .mini img { width: 100%; height: 100%; object-fit: cover; }
 .preset .tx { flex: 1; min-width: 0; }
 .preset .tx b { display: block; font-size: 14px; }
 .preset .tx span { font-size: 12px; color: var(--muted); }

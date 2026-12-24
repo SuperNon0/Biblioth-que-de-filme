@@ -32,6 +32,7 @@
             <button type="button" data-media="movie">Films</button>
             <button type="button" data-media="tv">Séries</button>
           </div>
+          <button class="btn sm b-swipe" type="button" data-swipe title="Un titre à la fois : j'aime, je passe"><svg class="i s18" aria-hidden="true"><use href="#i-swipe"/></svg>Swipe</button>
           <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
           <button class="ib" type="button" id="acc-actu" title="Renouveler les suggestions" aria-label="Renouveler les suggestions"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
         </div>
@@ -49,14 +50,26 @@
             <button type="button" data-vue="rangees" title="Rangées par statut" aria-label="Rangées par statut"><svg class="i s18" aria-hidden="true"><use href="#i-layers"/></svg></button>
           </div>
           <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
-          <button class="btn sm" type="button" id="bib-roulette"><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Que regarder ?</button>
+          <button class="btn sm" type="button" data-bib-roulette><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Que regarder ?</button>
           <button class="ib" type="button" id="bib-plus" aria-label="Plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
+        <div class="barre-p">
         <div class="outils">
           <label class="champ">
             <svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg>
-            <input id="bib-q" type="search" placeholder="Chercher un titre, sur TMDB, un acteur…" autocomplete="off" enterkeyhint="search" aria-label="Chercher dans ma bibliothèque">
+            <input id="bib-q" type="search" placeholder="Un titre, un acteur…" autocomplete="off" enterkeyhint="search" aria-label="Chercher dans ma bibliothèque, sur TMDB ou une personne">
           </label>
+          <button type="button" class="btn b-filtres" id="bib-filtres" aria-haspopup="dialog" aria-label="Filtres"><svg class="i s18" aria-hidden="true"><use href="#i-filter"/></svg><span class="lib">Filtres</span><span class="pastille" id="bib-nb-filtres" hidden></span></button>
+          <select class="select tri-sel si-large" id="bib-genre" aria-label="Genre"><option value="">Tous les genres</option></select>
+          <select class="select tri-sel si-large" id="bib-tri" aria-label="Trier">
+            <option value="ajout">Ajout récent</option>
+            <option value="titre">Titre (A → Z)</option>
+            <option value="annee">Année de sortie</option>
+            <option value="note">Note TMDB</option>
+          </select>
+          <button type="button" class="btn sm gh si-large" id="bib-choisir" title="Choisir plusieurs titres (ou appui long sur une affiche)"><svg class="i s18" aria-hidden="true"><use href="#i-checks"/></svg>Choisir</button>
+          <button type="button" class="ib si-tel" data-bib-roulette aria-label="Que regarder ? Au hasard dans « À voir »"><svg class="i" aria-hidden="true"><use href="#i-dice"/></svg></button>
+          <button type="button" class="ib si-tel" id="bib-plus-tel" aria-label="Affichage et plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
         <div class="filtres-l">
           <div class="chips" id="bib-chips" role="group" aria-label="Filtrer">
@@ -67,18 +80,10 @@
             <button type="button" class="chip" data-f="a_voir">À voir <span class="n"></span></button>
             <button type="button" class="chip" data-f="vu">Vus <span class="n"></span></button>
             <button type="button" class="chip" data-f="favori"><svg class="i s16" aria-hidden="true"><use href="#i-heart"/></svg>Favoris <span class="n"></span></button>
+            <button type="button" class="chip" data-f="cote" hidden><svg class="i s16" aria-hidden="true"><use href="#i-pause"/></svg>De côté <span class="n"></span></button>
+            <button type="button" class="chip" data-f="abandon" hidden>Abandonnées <span class="n"></span></button>
           </div>
         </div>
-        <div class="outils">
-          <select class="select tri-sel" id="bib-genre" aria-label="Genre"><option value="">Tous les genres</option></select>
-          <select class="select tri-sel" id="bib-tri" aria-label="Trier">
-            <option value="ajout">Ajout récent</option>
-            <option value="titre">Titre (A → Z)</option>
-            <option value="annee">Année de sortie</option>
-            <option value="note">Note TMDB</option>
-          </select>
-          <span class="esp"></span>
-          <button type="button" class="btn sm gh" id="bib-choisir" title="Choisir plusieurs titres (ou appui long sur une affiche)"><svg class="i s18" aria-hidden="true"><use href="#i-checks"/></svg>Choisir</button>
         </div>
         <div id="bib-contenu"></div>
         <div id="bib-ext" class="res-ext"></div>
@@ -86,29 +91,33 @@
 
       {# ========================================================= DÉCOUVRIR #}
       <section class="page" id="p-decouvrir" data-page="decouvrir" aria-labelledby="t-dec">
+        <div class="barre-p">
         <div class="page-h">
           <h1 class="page-t" id="t-dec">Découvrir</h1>
           <div class="seg" id="dec-type" role="group" aria-label="Films ou séries">
             <button type="button" class="on" data-type="film">Films</button>
             <button type="button" data-type="serie">Séries</button>
           </div>
-          <button class="btn sm" type="button" id="dec-roulette"><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Au hasard</button>
+          <button type="button" class="btn sm b-filtres" id="dec-filtres" aria-haspopup="dialog" aria-label="Filtres"><svg class="i s18" aria-hidden="true"><use href="#i-filter"/></svg><span class="lib">Filtres</span><span class="pastille" id="dec-nb-filtres" hidden></span></button>
+          <button class="btn sm b-hasard" type="button" id="dec-roulette" aria-label="Au hasard"><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg><span class="lib">Au hasard</span></button>
+          <button class="btn sm b-swipe" type="button" id="dec-swipe" data-swipe title="Un titre à la fois : j'aime, je passe"><svg class="i s18" aria-hidden="true"><use href="#i-swipe"/></svg>Swipe</button>
         </div>
         <div class="filtres-l">
           <div class="chips" id="dec-genres" role="group" aria-label="Genres"></div>
         </div>
-        <div class="outils">
+        </div>
+        <div class="outils si-large">
           <select class="select tri-sel" id="dec-tri" aria-label="Trier">
             <option value="populaire">Populaires</option>
             <option value="note">Mieux notés</option>
             <option value="recent">Plus récents</option>
           </select>
-          <button type="button" class="chip" id="dec-filtres" aria-haspopup="dialog"><svg class="i s16" aria-hidden="true"><use href="#i-filter"/></svg>Filtres<span class="pastille" id="dec-nb-filtres" hidden></span></button>
           <span class="esp"></span>
           <label class="ligne soft" style="font-size:13px"><input type="checkbox" class="sw" id="dec-mes"> Sur mes plateformes</label>
         </div>
         <div id="dec-resultats" class="grille"></div>
         <div class="plus-res"><button type="button" class="btn" id="dec-plus" hidden>Voir plus</button></div>
+        <p class="muted petit dec-caches" id="dec-caches" hidden></p>
       </section>
 
       {# ============================================================= FUTUR #}
@@ -116,10 +125,12 @@
         <div class="page-h">
           <h1 class="page-t" id="t-fut">Futur <button type="button" class="q" data-q="futur" aria-label="Explication">?</button></h1>
           <div class="seg" id="fut-filtre" role="group" aria-label="Sorties">
-            <button type="button" class="on" data-f="tout">Toutes les sorties</button>
+            <button type="button" class="on" data-f="tout">Tout</button>
             <button type="button" data-f="alertes">Mes alertes</button>
+            <button type="button" data-f="suivis">Suivis</button>
           </div>
         </div>
+        <div id="fut-suivis" hidden></div>
         <div id="fut-agenda" class="agenda"></div>
       </section>
 
@@ -265,7 +276,7 @@
 } | tojson }}</script>
 {% endblock %}
 {% block scripts %}
-{%- for js in ["commun", "cartes", "menu", "navigation", "fiche", "accueil", "bibliotheque",
+{%- for js in ["commun", "cartes", "menu", "navigation", "fiche", "series", "swipe", "accueil", "bibliotheque",
                "decouvrir", "futur", "listes", "profil", "parametres", "aide", "demarrage"] %}
 <script defer src="{{ asset('js/' ~ js ~ '.js') }}"></script>
 {%- endfor %}
