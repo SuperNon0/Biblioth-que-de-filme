@@ -99,10 +99,21 @@ const deplierBarre = () => document.documentElement.classList.remove("barre-repl
     const h = $(".top")?.getBoundingClientRect().height || 0;
     document.documentElement.style.setProperty("--haut", `${Math.round(h)}px`);
   };
+  // Le hub dessine la barre après la page, et la remplace à chaque changement
+  // (nombre de titres, « Mes listes ») : c'est toujours celle du moment qu'on mesure.
+  const taille = window.ResizeObserver && new ResizeObserver(mesurer);
+  let suivie = null;
+  const suivre = () => {
+    const barre = $(".top");
+    if (barre === suivie) return;
+    suivie = barre;
+    if (taille) { taille.disconnect(); if (barre) taille.observe(barre); }
+    mesurer();
+  };
   mesurer();
-  // La barre commune prend sa taille quand le hub l'a remplie.
-  if (window.ResizeObserver && $(".top")) new ResizeObserver(mesurer).observe($(".top"));
-  else addEventListener("resize", plusTard(mesurer, 150));
+  suivre();
+  new MutationObserver(suivre).observe($(".main") || document.body, { childList: true });
+  if (!taille) addEventListener("resize", plusTard(mesurer, 150));
 }
 
 /* Allume, dans la barre commune, le menu de la page ouverte ; sur une liste
@@ -168,6 +179,7 @@ const COMMANDES = [
   { t: "Apparence", s: "Couleur d'accent, thème clair ou sombre", i: "palette", mots: "couleur theme sombre clair", f: () => Nav.lien("parametres", "apparence") },
   { t: "Affichage", s: "Taille des affiches, page d'accueil", i: "grid", mots: "affiches accueil rangees", f: () => Nav.lien("parametres", "affichage") },
   { t: "Mes plateformes", s: "Tes abonnements de streaming", i: "tv", si: () => SUPER_ADMIN, f: () => Nav.lien("parametres", "plateformes") },
+  { t: "Swipe dans ma bibliothèque", s: "Mes titres un par un, pour choisir quoi regarder", i: "swipe", mots: "tinder hasard soir que regarder à voir", f: () => ouvrirSwipe({ source: "bib" }) },
   { t: "Swipe", s: "Un titre à la fois : j'aime, je passe", i: "swipe", mots: "tinder hasard decouvrir trier", f: () => ouvrirSwipe() },
   { t: "Que regarder ?", s: "Au hasard dans « À voir plus tard »", i: "dice", mots: "hasard roulette", f: () => ouvrirRoulette("library") },
   { t: "Ajouter un titre absent de TMDB", s: "Ajout manuel", i: "edit", mots: "manuel", f: () => ajoutManuel() },

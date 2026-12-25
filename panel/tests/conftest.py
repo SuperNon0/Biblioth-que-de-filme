@@ -21,7 +21,9 @@ os.environ.update({
     "PANEL_CONFIG": str(_TMP / "config.json"), "CINETHEQUE_ENV": str(_TMP / "absent.env"),
     "PASSERELLE_SITE_JSON": str(_TMP / "site.json"), "PASSERELLE_CLE": "",
     "CINE_SANS_PLANIFICATEUR": "1", "PASSERELLE_DEV_EMAIL": "moi@exemple.fr", "PASSERELLE_DEV_ADMIN": "1",
+    "TZ": "Europe/Paris",
 })
+time.tzset()                     # le fuseau de l'app, dès le calcul de HIER et DEMAIN
 sys.path.insert(0, str(ICI))
 
 

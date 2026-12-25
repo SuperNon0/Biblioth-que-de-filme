@@ -50,6 +50,7 @@
             <button type="button" data-vue="rangees" title="Rangées par statut" aria-label="Rangées par statut"><svg class="i s18" aria-hidden="true"><use href="#i-layers"/></svg></button>
           </div>
           <button class="btn sm" type="button" data-palette aria-label="Chercher un titre"><svg class="i s18" aria-hidden="true"><use href="#i-search"/></svg><span class="lib">Chercher un titre</span></button>
+          <button class="btn sm" type="button" data-swipe data-source="bib" title="Mes titres un par un, avec ces filtres"><svg class="i s18" aria-hidden="true"><use href="#i-swipe"/></svg>Swipe</button>
           <button class="btn sm" type="button" data-bib-roulette><svg class="i s18" aria-hidden="true"><use href="#i-dice"/></svg>Que regarder ?</button>
           <button class="ib" type="button" id="bib-plus" aria-label="Plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
@@ -68,7 +69,7 @@
             <option value="note">Note TMDB</option>
           </select>
           <button type="button" class="btn sm gh si-large" id="bib-choisir" title="Choisir plusieurs titres (ou appui long sur une affiche)"><svg class="i s18" aria-hidden="true"><use href="#i-checks"/></svg>Choisir</button>
-          <button type="button" class="ib si-tel" data-bib-roulette aria-label="Que regarder ? Au hasard dans « À voir »"><svg class="i" aria-hidden="true"><use href="#i-dice"/></svg></button>
+          <button type="button" class="ib si-tel" data-swipe data-source="bib" aria-label="Swipe : mes titres un par un, avec ces filtres"><svg class="i" aria-hidden="true"><use href="#i-swipe"/></svg></button>
           <button type="button" class="ib si-tel" id="bib-plus-tel" aria-label="Affichage et plus d'actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>
         <div class="filtres-l">
@@ -223,12 +224,19 @@
             <div class="rep"><p>Menu rapide ou fiche → « Liste » : coche une ou plusieurs listes. « Nouvelle liste » se crée directement dans la même feuille.</p>
               <p>Dans la Bibliothèque, un appui long sur une affiche (ou « Choisir ») sélectionne plusieurs titres d'un coup.</p></div></details>
           <details id="aide-swipe"><summary><svg class="i acc" aria-hidden="true"><use href="#i-swipe"/></svg>Comment marche Swipe ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>Un titre à la fois, en plein écran. Ouvre-le par le bouton « Swipe » de l'Accueil ou de Découvrir.</p>
+            <div class="rep"><p>Un titre à la fois, en plein écran. Par le bouton « Swipe » de l'Accueil ou de Découvrir, ce sont des titres que tu n'as pas encore ; par celui de la Bibliothèque, ce sont les tiens (question suivante).</p>
               <ul><li>De droite à gauche : j'aime, le titre va dans « À voir plus tard ».</li>
                 <li>De gauche à droite : je passe, il ne revient pas avant trois mois.</li>
                 <li>De bas en haut : toute la fiche.</li>
                 <li>Toucher l'affiche : « Déjà vu » pour un film, la liste des épisodes à cocher pour une série.</li></ul>
               <p>« Revenir » annule le dernier choix. Le menu <b>⋯</b> inverse le sens des gestes et limite à tes plateformes.</p></div></details>
+          <details id="aide-swipe-bib"><summary><svg class="i acc" aria-hidden="true"><use href="#i-swipe"/></svg>Et Swipe dans ma bibliothèque ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Il te montre tes propres titres déjà sortis, un par un, pour choisir quoi regarder. En haut : «&nbsp;Tout&nbsp;», «&nbsp;Films&nbsp;» ou «&nbsp;Séries&nbsp;», puis «&nbsp;Tout&nbsp;», «&nbsp;Jamais vus&nbsp;» ou «&nbsp;Déjà vus&nbsp;». Les filtres de la Bibliothèque s'ajoutent, et «&nbsp;Retirer&nbsp;» les enlève.</p>
+              <ul><li>De droite à gauche : tu le gardes pour ce soir.</li>
+              <li>De gauche à droite : au suivant, rien ne change.</li>
+              <li>De bas en haut : toute la fiche.</li>
+              <li>Toucher l'affiche : «&nbsp;Déjà vu&nbsp;» pour un film, les épisodes pour une série.</li></ul>
+              <p>À la fin, «&nbsp;Pour ce soir&nbsp;» montre ce que tu as gardé. Tu peux laisser Ciné choisir, refaire un tour ou tout ranger dans une liste. Cette sélection reste sur cet appareil et s'efface au bout de 12 heures.</p></div></details>
           <details id="aide-filtres"><summary><svg class="i acc" aria-hidden="true"><use href="#i-filter"/></svg>Comment filtrer ma bibliothèque ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Le bouton « Filtres » trie et garde ce que tu veux : plateforme, durée, années, note, genre. Les puces se combinent aussi : « Films » puis « À voir » montre les films à voir. Ton dernier réglage est gardé.</p></div></details>
           <details id="aide-masquer"><summary><svg class="i acc" aria-hidden="true"><use href="#i-eyeoff"/></svg>Comment ne plus voir un titre dans les propositions ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
@@ -243,7 +251,7 @@
           <details id="aide-suivre"><summary><svg class="i acc" aria-hidden="true"><use href="#i-user"/></svg>Comment suivre un acteur ou un réalisateur ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Touche son nom dans le casting d'une fiche, puis « Suivre ». Ses prochains films arrivent dans Futur → « Suivis »{% if is_super_admin %}, et la cloche te prévient le jour de leur sortie au cinéma{% endif %}.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-dice"/></svg>Je ne sais pas quoi regarder<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-            <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue. « Swipe » te montre les titres un par un, pour choisir d'un geste.</p></div></details>
+            <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue. « Swipe » te montre les titres un par un, pour choisir d'un geste : les tiens dans la Bibliothèque, des nouveaux dans Découvrir. Sur téléphone, « Que regarder ? » est dans le menu ⋯ de la Bibliothèque.</p></div></details>
 
           <div class="faq-g"><svg class="i s16" aria-hidden="true"><use href="#i-type"/></svg>Raccourcis sur ordinateur</div>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-zap"/></svg>Quels raccourcis clavier existent ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>

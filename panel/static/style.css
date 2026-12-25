@@ -64,6 +64,7 @@
 @media (prefers-reduced-motion: reduce) { .barre-p { transition: none; } }
 .dec-caches { text-align: center; margin: 12px 0 0; }
 .dec-caches[hidden] { display: none; }
+@media (min-width: 760px) and (max-width: 1199px) { #p-bibliotheque .page-h [data-palette] .lib { display: none; } }   /* tout sur une ligne */
 
 /* ------------------------------------------------------------ affiches */
 .grille { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 14px var(--po-gap); }
@@ -429,6 +430,17 @@
 .swipe.sort { animation: fiche-out .2s ease-in forwards; }
 .sw-haut { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 480px; margin: 0 auto; }
 .sw-haut .seg { flex: 1; min-width: 0; }
+.sw-vus { margin-top: 8px; min-height: 40px; }
+.sw-vus .seg button { flex: 1 1 auto; }
+.sw-quoi { flex: none; min-width: 74px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.sw-quoi:only-child { flex: 1; justify-content: space-between; }
+.sw-quoi b { color: var(--text); font-size: 15px; }
+.sw-quoi button, .sw-filtre button { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 28px; font-weight: 600; color: var(--accent); position: relative; }
+.sw-quoi button::after, .sw-filtre button::after { content: ""; position: absolute; inset: -8px; }
+.sw-filtre:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 480px; margin: 6px auto 0; font-size: 13px; color: var(--soft); }
+.sw-filtre span { min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soir-b { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.soir-b .btn { flex: 1 1 140px; }
 .sw-scene { position: relative; min-height: 0; }
 .sw-pile, .sw-vol { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
 .sw-vol { pointer-events: none; }

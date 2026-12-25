@@ -221,6 +221,17 @@ def test_deja_vu_sans_date(client, base, monkeypatch):
     assert r["etat"]["visionnages"][0]["date"] is None and r["etat"]["journal"] == []
 
 
+def test_deja_vu_sans_date_dans_ma_bibliotheque(client, base):
+    """Swipe dans ma bibliothèque : « Déjà vu », puis « Revenir »."""
+    tid = base.titre()
+    r = client.patch(f"/api/library/{tid}?etat=fiche", json={"statut": "vu", "sans_date": True}, headers=ECRIRE).get_json()
+    assert r["etat"]["titre"]["statut"] == "vu" and r["etat"]["titre"]["nb_vues"] == 1
+    assert r["etat"]["visionnages"][0]["date"] is None and r["etat"]["journal"] == []
+    poster(client, "/api/undo", {"jeton": r["annuler"]})
+    assert carte(client, tid)["statut"] == "a_voir"
+    assert not base.lire("SELECT 1 FROM visionnages WHERE titre_id = ?", tid)
+
+
 def test_et_maintenant(app, client, base, tmdb):
     import db
     finie = base.serie(1, a_venir=0)
