@@ -19,7 +19,6 @@ const SWIPE_PAR_TYPE = [["tout", "Tout"], ["film", "Films"], ["serie", "Séries"
 const SWIPE_PAR_VU = [["tout", "Tout"], ["jamais", "Jamais vus"], ["deja", "Déjà vus"]];
 const reglagesSwipe = () => ({ type: "tout", mes: false, ...(cacheGet("swipe") || {}) });
 const aimeAGauche = () => PREFS.swipe_sens !== "droite";
-const mouvementReduit = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 BULLES.swipe = {
   t: "Swipe",
@@ -192,7 +191,7 @@ function ouvrirSwipe({ type = null, source = "catalogue", parmi = null } = {}) {
       S.infos.set(cle(t), null);
       if (t.affiche) new Image().src = t.affiche;
       if (bib) continue;               // genres, durée, plateforme : déjà connus
-      api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}`).then((d) => {
+      api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}&leger=1`).then((d) => {
         S.infos.set(cle(t), { genres: d.genres || [], duree: d.duree, saisons: d.nb_saisons, plats: plateformesTriees(d.plateformes) });
         const c = $(`.sw-carte[data-cle="${cle(t)}"] .sw-info`, pile);
         if (c && !S.ferme) majHtml(c, htmlInfo(t));
@@ -210,7 +209,7 @@ function ouvrirSwipe({ type = null, source = "catalogue", parmi = null } = {}) {
     if (x && t.type === "film" && x.duree) mt.push(`<span>${fmtDuree(x.duree)}</span>`);
     if (x && t.type === "serie" && x.saisons) mt.push(`<span>${pluriel(x.saisons, "saison")}</span>`);
     if (bib && t.type === "serie" && t.vus_ep) mt.push(`<span>${t.vus_ep} / ${t.total_ep} vus</span>`);
-    if (bib && t.type === "film" && t.statut === "vu") mt.push(`<span>${etiquetteStatut(t).txt || "Vu"}</span>`);
+    if (bib && t.type === "film" && t.statut === "vu") mt.push(`<span>${t.nb_vues > 1 ? `Vu ×${t.nb_vues}` : "Vu"}</span>`);
     const plats = x ? x.plats.slice(0, 4) : [];
     if (plats.length) {
       mt.push(`<span class="pl">${plats.map((p) => `<img src="${posterSrc(p.logo)}" alt="${esc(p.nom)}" title="${esc(p.nom)}${p.inclus ? " · inclus" : ""}">`).join("")}${plats.some((p) => p.inclus) ? "Inclus" : ""}</span>`);

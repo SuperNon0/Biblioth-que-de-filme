@@ -74,13 +74,6 @@ def ep_diffuse_sql(e="episodes"):
             f"OR (NOT {connue(e)} AND ({suivant} OR {aucune})))")
 
 
-def _cache_affiche(url):
-    if not url:
-        return None
-    name = posters.cache(current_app, url)
-    return posters.local_url(name) or url
-
-
 def upsert_titre(detail, statut="a_voir", compte_id=None):
     """Insère (ou récupère) un titre depuis une fiche TMDB détaillée.
 
@@ -92,21 +85,22 @@ def upsert_titre(detail, statut="a_voir", compte_id=None):
         (detail.get("tmdb_id"), detail["type"], compte_id),
     )
     now = int(time.time())
-    # affiche = chemin local mis en cache (pour l'app) ; affiche_url = l'URL TMDB
-    # publique d'origine (pour les notifications Discord, joignables par Discord).
-    affiche = _cache_affiche(detail.get("affiche"))
+    # affiche = chemin local une fois téléchargée (pour l'app) ; affiche_url = l'URL
+    # TMDB publique d'origine (pour les notifications Discord, joignables par Discord).
+    affiche_tmdb = detail.get("affiche")
+    affiche = posters.deja(current_app, affiche_tmdb)
     fields = (
         detail.get("tmdb_id"), detail["type"], detail["titre"],
         detail.get("annee"), detail.get("date_sortie"), detail.get("resume"),
         json.dumps(detail.get("genres", []), ensure_ascii=False),
-        detail.get("duree"), affiche, detail.get("fond"),
+        detail.get("duree"), affiche if existing else affiche or affiche_tmdb, detail.get("fond"),
         detail.get("bande_annonce"), detail.get("note_tmdb"),
         detail.get("pays"),
         json.dumps(detail.get("plateformes", []), ensure_ascii=False),
         json.dumps(detail.get("casting", []), ensure_ascii=False),
         json.dumps(detail.get("equipe", []), ensure_ascii=False),
         detail.get("nb_saisons"),  # séries : sert à détecter une sync incomplète
-        detail.get("affiche"),     # URL TMDB publique (notifs Discord)
+        affiche_tmdb,              # URL TMDB publique (notifs Discord)
     )
     if existing:
         db.run(
@@ -114,18 +108,22 @@ def upsert_titre(detail, statut="a_voir", compte_id=None):
                genres=?, duree=?, affiche=COALESCE(?, affiche), fond=?,
                bande_annonce=?, note_tmdb=?, pays=?, plateformes=?, casting=?,
                equipe=?, nb_saisons=COALESCE(?, nb_saisons),
-               affiche_url=COALESCE(?, affiche_url), maj=? WHERE id=?""",
-            fields[2:] + (now, existing["id"]),
+               affiche_url=COALESCE(?, affiche_url), maj=?, fiche_maj=? WHERE id=?""",
+            fields[2:] + (now, now, existing["id"]),
         )
-        return existing["id"]
-    return db.run(
-        """INSERT INTO titres
-           (tmdb_id, type, titre, annee, date_sortie, resume, genres, duree,
-            affiche, fond, bande_annonce, note_tmdb, pays, plateformes, casting,
-            equipe, nb_saisons, affiche_url, compte_id, statut, date_ajout, maj)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        fields + (compte_id, statut, now, now),
-    )
+        titre_id = existing["id"]
+    else:
+        titre_id = db.run(
+            """INSERT INTO titres
+               (tmdb_id, type, titre, annee, date_sortie, resume, genres, duree,
+                affiche, fond, bande_annonce, note_tmdb, pays, plateformes, casting,
+                equipe, nb_saisons, affiche_url, compte_id, statut, date_ajout, maj, fiche_maj)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            fields + (compte_id, statut, now, now, now),
+        )
+    if not affiche:
+        posters.plus_tard(current_app, affiche_tmdb, titre_id)
+    return titre_id
 
 
 def sync_episodes(titre_id, tmdb, tmdb_id, saisons):
@@ -176,6 +174,7 @@ def sync_episodes(titre_id, tmdb, tmdb_id, saisons):
                     f"DELETE FROM episodes WHERE titre_id = ? AND saison = ? AND vu = 0 "
                     f"AND nb_vues = 0 AND numero NOT IN ({','.join('?' * len(nums))})",
                     (titre_id, num, *nums))
+        db.change()
     if premiere:
         # Baseline anti-spam : les épisodes déjà diffusés ne déclenchent pas de
         # notification « nouvel épisode » (sinon rafale de toute la série).

@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 import time
+import unicodedata
 from datetime import date, timedelta
 
 from flask import Blueprint, jsonify, request
@@ -16,7 +17,7 @@ import db
 import genres as genres_fr
 import settings_store
 from context import get_tmdb
-from services import propositions, sync, undo
+from services import memo, propositions, sync, undo
 from tmdb import TMDBError, canon_platform
 
 bp = Blueprint("library", __name__, url_prefix="/api")
@@ -26,7 +27,7 @@ STATUTS = {"vu", "a_voir", "en_cours"}
 RANGEMENTS = ("cote", "abandon", "actif")
 TRIS = {
     "ajout": "date_ajout DESC",
-    "titre": "titre COLLATE NOCASE ASC",
+    "titre": "titre COLLATE NOCASE ASC",     # affiné par _alphabet (accents)
     "annee": "annee DESC",
     "note": "note_tmdb DESC",
 }
@@ -43,6 +44,12 @@ CARTE_COLS = ("id", "tmdb_id", "type", "titre", "annee", "affiche", "note_tmdb",
 def carte_cols(alias=""):
     """Liste SQL des colonnes de carte (préfixées par l'alias de table)."""
     return ", ".join(f"{alias}{c}" for c in CARTE_COLS)
+
+
+def sans_accents(texte):
+    """« Élite » → « elite » : SQLite ne connaît que les lettres sans accent."""
+    return "".join(c for c in unicodedata.normalize("NFD", str(texte or "").lower())
+                   if not unicodedata.combining(c))
 
 
 def _row(t):
@@ -233,6 +240,16 @@ def annotate_series_progress(rows):
     return rows
 
 
+def sans_resumes(items):
+    """Retire les résumés des affiches (accueil, Découvrir, Swipe) : aucun de ces
+    écrans ne les montre, et ils faisaient la moitié de la réponse. Claude, lui,
+    les garde : ils l'aident à conseiller un titre."""
+    if not auth.appel_interne():
+        for it in items:
+            it.pop("resume", None)
+    return items
+
+
 def annotate_library(items):
     """Ajoute le statut local + l'id aux résultats TMDB déjà en bibliothèque.
 
@@ -286,6 +303,7 @@ def search():
 
 @bp.get("/library")
 @auth.login_required
+@memo.lecture
 def library():
     """Liste la bibliothèque avec filtres (statut, type, genre) et tri."""
     where, params = ["compte_id = ?"], [auth.compte_courant_id()]
@@ -305,20 +323,23 @@ def library():
         params.extend(f'%"{g}"%' for g in noms)
     if request.args.get("favori") == "1":
         where.append("favori = 1")
-    recherche = request.args.get("q", "").strip()
-    if recherche:
-        where.append("titre LIKE ?")
-        params.append(f"%{recherche}%")
-    order = TRIS.get(request.args.get("tri", "ajout"), TRIS["ajout"])
+    tri = request.args.get("tri", "ajout")
+    order = TRIS.get(tri, TRIS["ajout"])
     rows = db.q(
         f"SELECT {carte_cols()} FROM titres WHERE {' AND '.join(where)} ORDER BY {order}",
         params,
     )
-    return jsonify(titres=annotate_cards(rows))
+    recherche = sans_accents(request.args.get("q", "").strip())
+    if recherche:
+        rows = [r for r in rows if recherche in sans_accents(r["titre"])]
+    if tri == "titre":
+        rows.sort(key=lambda r: sans_accents(r["titre"]))     # « Élite » avec les E, pas après Z
+    return {"titres": annotate_cards(rows)}
 
 
 @bp.get("/library/genres")
 @auth.login_required
+@memo.lecture
 def library_genres():
     """Genres présents dans la bibliothèque (regroupés, en français), avec le
     nombre de titres de chacun : sert au filtre « Genre » de la bibliothèque."""
@@ -328,7 +349,7 @@ def library_genres():
             compte[g] = compte.get(g, 0) + 1
     out = [{"nom": g, "n": n} for g, n in compte.items()]
     out.sort(key=lambda x: (-x["n"], x["nom"]))
-    return jsonify(genres=out)
+    return {"genres": out}
 
 
 @bp.post("/library")
@@ -352,8 +373,6 @@ def add():
     lot = undo.Lot()
     existant = db.q1("SELECT id FROM titres WHERE compte_id = ? AND tmdb_id = ? AND type = ?",
                      (cid, tmdb_id, typ))
-    # L'affiche se télécharge dans upsert_titre : pas de « db.ensemble() » ici
-    # (la base resterait verrouillée pendant l'appel).
     if existant:
         lot.colonnes("titres", existant["id"], ["statut"])
     titre_id = sync.upsert_titre(detail, statut, cid)
@@ -625,4 +644,4 @@ def to_add():
             continue
         seen.add(r["tmdb_id"])
         out.append(r)
-    return jsonify(results=out[:30])
+    return jsonify(results=sans_resumes(out[:30]))

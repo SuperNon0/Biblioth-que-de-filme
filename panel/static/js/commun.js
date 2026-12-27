@@ -43,6 +43,11 @@ const plusTard = (fn, ms = 250) => {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 };
+/* « Moins d'animations » : réglé dans l'appareil ou dans l'Apparence commune. */
+const mouvementReduit = () => window.Anim && Anim.reduit ? Anim.reduit()
+  : document.documentElement.dataset.mouvement === "reduit" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* Une animation du hub (Anim), si elle est là : le site marche aussi sans. */
+const animer = (nom, ...a) => { if (window.Anim && Anim[nom] && a[0]) Anim[nom](...a); };
 function vibrer(ms = 8) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) { /* refusé */ }
 }
@@ -375,11 +380,12 @@ function appuiLong(racine, selecteur, surAppui, { delai = 480 } = {}) {
   let t = null, x0 = 0, y0 = 0, declenche = false;
   const annuler = () => { clearTimeout(t); t = null; };
   racine.addEventListener("pointerdown", (e) => {
+    declenche = false;       // un appui long sans clic derrière n'avale pas le prochain
     // Doigt ou stylet seulement : à la souris, il y a le clic droit et « ⋯ ».
     if (e.button !== 0 || e.pointerType === "mouse") return;
     const el = e.target.closest(selecteur);
     if (!el || !racine.contains(el) || e.target.closest(".po-more, .po-cloche, .ck, .plus, button.ib")) return;
-    x0 = e.clientX; y0 = e.clientY; declenche = false;
+    x0 = e.clientX; y0 = e.clientY;
     annuler();
     t = setTimeout(() => { t = null; declenche = true; vibrer(12); surAppui(el, e); }, delai);
   });

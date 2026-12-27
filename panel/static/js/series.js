@@ -75,7 +75,7 @@ function ouvrirPlusieurs(t) {
   rendre();
   (async () => {
     try {
-      const F = normFiche(await api(`/api/title/${t.lid}`));
+      const F = normFiche(await api(`/api/title/${t.lid}?leger=1`));
       if (f.ferme) return;
       const eps = F.saisons.flatMap((s) => s.episodes || []).filter(estDiffuse);
       const restent = eps.filter((e) => !e.vu);

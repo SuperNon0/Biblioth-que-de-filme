@@ -72,9 +72,9 @@ Tout le code applicatif est dans **`panel/`** :
 | `settings_store.py` | Réglages : TMDB (réglages du kit), plateformes (base). |
 | `auth.py` | Compte par e-mail, « voir en tant que », `compte_courant_id()`, appels internes. |
 | `db.py` | SQLite, schéma, sauvegarde datée avant chaque migration. |
-| `tmdb.py` | Client de l'API TMDB. |
+| `tmdb.py`, `reseau.py` | Client de l'API TMDB, connexion gardée ouverte. |
 | `routes/` | `pages`, `accounts_routes`, `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`, `settings`, `prefs`. |
-| `services/` | `posters`, `sync`, `statistics`, `notifications` (déclarées au kit), `scheduler`, `mcp_tools` (outils Claude), `donnees` (Mes données). |
+| `services/` | `posters`, `sync`, `fraicheur` (fiches tenues à jour), `memo` (réponses gardées), `statistics`, `notifications` (déclarées au kit), `scheduler`, `mcp_tools` (outils Claude), `donnees` (Mes données). |
 | `static/` | `style.css` (composants de Ciné, avec les variables d'Encre), `js/`, `icones/` (favicon, icônes d'appli), `logo.svg`, `logo.png`. |
 | `templates/` | `_base.html`, `_icons.html`, `_logo.html`, `index.html`. |
 

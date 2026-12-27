@@ -18,7 +18,7 @@ import genres as genres_fr
 from context import get_tmdb
 from routes import prefs as prefs_mod
 from routes.library import (annotate_cards, annotate_library, annotate_series_progress,
-                            carte_cols, mes_plateformes)
+                            carte_cols, mes_plateformes, sans_resumes)
 from services import personnes, propositions
 from tmdb import TMDBError, canon_platform
 
@@ -228,7 +228,7 @@ def suggestions():
     if not blocs and erreur:
         return jsonify(error=str(erreur)), 502
     # Statut/progression locale : une seule annotation pour toutes les rangées.
-    annotate_library([it for b in blocs if not b.get("local") for it in b["items"]])
+    annotate_library(sans_resumes([it for b in blocs if not b.get("local") for it in b["items"]]))
     _poser_alertes([it for b in blocs if b["cle"] == "bientot" for it in b["items"]])
     return jsonify(blocs=blocs)
 
@@ -339,7 +339,7 @@ def discover():
         if not resultats:
             return jsonify(error=str(exc)), 502
         filtres["page"] -= 1       # la page en échec sera redemandée par « Voir plus »
-    data.update(results=annotate_library(resultats), page=filtres["page"], caches=nb_caches)
+    data.update(results=annotate_library(sans_resumes(resultats)), page=filtres["page"], caches=nb_caches)
     return jsonify(data)
 
 
@@ -465,7 +465,7 @@ def roulette():
         if not items:
             return jsonify(error=str(exc)), 502
     random.shuffle(items)
-    return jsonify(results=annotate_library(items[:count]))
+    return jsonify(results=annotate_library(sans_resumes(items[:count])))
 
 
 @bp.get("/similar")
@@ -482,7 +482,7 @@ def similar():
     except (TMDBError, ValueError):
         return jsonify(results=[])
     items = propositions.garder(items, propositions.ecartes(auth.compte_courant_id()))
-    return jsonify(results=annotate_library(items[:15]))
+    return jsonify(results=annotate_library(sans_resumes(items[:15])))
 
 
 @bp.get("/collection")
@@ -506,7 +506,7 @@ def collection():
         return jsonify(results=[], nom=None)
     # On retire le film courant de la liste.
     films = [f for f in data["films"] if f.get("tmdb_id") != int(tmdb_id)]
-    return jsonify(results=annotate_library(films), nom=data.get("nom"))
+    return jsonify(results=annotate_library(sans_resumes(films)), nom=data.get("nom"))
 
 
 @bp.get("/genres")

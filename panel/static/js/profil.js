@@ -38,8 +38,8 @@ function htmlStats(s) {
       <div class="v">${esc(T.texte || "0 min")}</div>
       ${T.converti && T.converti !== T.texte ? `<div class="s">soit ${esc(T.converti)}</div>` : ""}
       ${totalMin ? `<div class="split" role="img" aria-label="Films ${esc(R.films_texte)}, séries ${esc(R.series_texte)}">
-          <i class="f" style="flex:${R.films_min || 0}"></i><i class="s" style="flex:${R.series_min || 0}"></i></div>
-        <div class="leg"><span><i class="f"></i>Films · ${esc(R.films_texte)}</span><span><i class="s"></i>Séries · ${esc(R.series_texte)}</span></div>` : ""}
+          <i class="f" style="flex:${R.films_min || 0}"></i><i class="s" style="flex:${R.series_min || 0};margin:0"></i></div>
+        <div class="leg"><span><i class="f"></i>Films · ${esc(R.films_texte)}</span><span><i class="s" style="margin:0"></i>Séries · ${esc(R.series_texte)}</span></div>` : ""}
     </div>
     <div class="tuile"><div class="k">${ic("film", "s16")}Films vus</div><div class="v">${nb(s.nb_films)}</div>
       <div class="s">${rev.films ? `${pluriel(rev.films, "revu")} plusieurs fois` : "&nbsp;"}</div></div>
@@ -181,9 +181,10 @@ function rendreJournal() {
   $("#pro-journal-plus").hidden = !Profil.suite;
 }
 
-async function chargerJournal({ plus = false } = {}) {
+async function chargerJournal({ plus = false, apres = null } = {}) {
   const der = plus && Profil.events[Profil.events.length - 1];
   const d = await api(`/api/journal?limite=150${der ? `&avant=${der.cree}&avant_id=${der.id}` : ""}`);
+  await apres;                                 // les statistiques au-dessus d'abord : rien ne saute
   Profil.events = plus ? Profil.events.concat(d.events || []) : (d.events || []);
   Profil.suite = !!d.suite;
   rendreJournal();
@@ -191,21 +192,35 @@ async function chargerJournal({ plus = false } = {}) {
 
 async function chargerProfil() {
   const my = ++Profil._req;
-  if (!Profil.stats) {
-    $("#pro-stats").innerHTML = `<div class="tuiles">${'<div class="sk" style="height:96px;border-radius:14px"></div>'.repeat(4)}</div>`;
-    $("#pro-journal").innerHTML = squeletteLignes(4);
+  const premier = !Profil.stats;
+  if (premier) {
+    // La dernière vue sur cet appareil s'affiche tout de suite, puis se met à jour.
+    const c = cacheGet("profil");
+    if (c && c.stats) {
+      Object.assign(Profil, { stats: c.stats, events: c.events || [], suite: c.suite });
+      majHtml($("#pro-stats"), htmlStats(c.stats));
+      rendreJournal();
+      animerEntree($("#pro-stats .tuiles"));
+    } else {
+      $("#pro-stats").innerHTML = `<div class="tuiles">${'<div class="sk" style="height:96px;border-radius:14px"></div>'.repeat(4)}</div>`;
+      $("#pro-journal").innerHTML = squeletteLignes(4);
+    }
   }
-  try {
-    const [stats] = await Promise.all([api("/api/stats"), chargerJournal()]);
+  const deja = !!Profil.stats;
+  const montrer = api("/api/stats").then((stats) => {
     if (my !== Profil._req) return;
-    const premier = !Profil.stats;
     Profil.stats = stats;
-    Profil._perime = false;
     majHtml($("#pro-stats"), htmlStats(stats));
-    if (premier) animerEntree($("#pro-stats .tuiles"));
+    if (!deja) animerEntree($("#pro-stats .tuiles"));
+  });
+  try {
+    await Promise.all([montrer, chargerJournal({ apres: montrer })]);
+    if (my !== Profil._req) return;
+    Profil._perime = false;
+    cacheSet("profil", { stats: Profil.stats, events: Profil.events.slice(0, 150), suite: Profil.suite });
   } catch (e) {
     if (my !== Profil._req) return;
-    if (!Profil.stats) $("#pro-stats").innerHTML = erreurHtml(e);
+    if (!Profil.stats) { $("#pro-stats").innerHTML = erreurHtml(e); $("#pro-journal").innerHTML = ""; }
     else toastErr(e);
   }
 }

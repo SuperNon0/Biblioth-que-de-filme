@@ -30,6 +30,6 @@ Pages.aide = {
     if (!cible) return;
     const d = cible.tagName === "DETAILS" ? cible : cible.nextElementSibling;
     if (d && d.tagName === "DETAILS") d.open = true;
-    requestAnimationFrame(() => cible.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
+    requestAnimationFrame(() => cible.scrollIntoView({ behavior: mouvementReduit() ? "auto" : "smooth", block: "start" }));
   },
 };

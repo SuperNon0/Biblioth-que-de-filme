@@ -1,22 +1,21 @@
 """Client de l'API TMDB (The Movie Database).
 
-Encapsule tous les appels à TMDB derrière une petite classe. Utilise
-``urllib`` (bibliothèque standard) : aucune dépendance à installer.
+Encapsule tous les appels à TMDB derrière une petite classe, avec la seule
+bibliothèque standard : aucune dépendance à installer. Les connexions à TMDB
+restent ouvertes d'un appel à l'autre et les réponses voyagent compressées.
 
 Attribution obligatoire (affichée en pied de page du site) :
 « This product uses the TMDb API but is not endorsed or certified by TMDb. »
 """
-import copy
-import http.client
 import json
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections import OrderedDict
 from datetime import date, timedelta
+
+import reseau
 
 API_BASE = "https://api.themoviedb.org/3"
 IMG_BASE = "https://image.tmdb.org/t/p"
@@ -79,22 +78,23 @@ def _cache_ttl(path):
     return 600         # fiches : 10 min
 
 
-def _cache_get(url):
-    """Renvoie une COPIE de la réponse mémorisée si encore valide, sinon None."""
-    now = time.time()
+def _cache_get(url, perimee=False):
+    """Réponse mémorisée si encore valide, sinon None. ``perimee`` : l'accepte
+    même trop vieille (TMDB ne répond plus : mieux vaut hier que rien).
+
+    La réponse est gardée en texte et relue à chaque fois : chacun reçoit la
+    sienne et peut la modifier, bien plus vite qu'avec une copie complète."""
     with _CACHE_LOCK:
         entry = _CACHE.get(url)
-        if entry and entry[0] > now:
-            _CACHE.move_to_end(url)          # récemment utilisée
-            return copy.deepcopy(entry[1])   # copie : l'appelant peut la modifier
-        if entry:                            # expirée : on la retire au passage
-            _CACHE.pop(url, None)
-    return None
+        if not entry or not (perimee or entry[0] > time.time()):
+            return None
+        _CACHE.move_to_end(url)              # récemment utilisée
+    return json.loads(entry[1])
 
 
-def _cache_put(url, data, ttl):
+def _cache_put(url, brut, ttl):
     with _CACHE_LOCK:
-        _CACHE[url] = (time.time() + ttl, data)
+        _CACHE[url] = (time.time() + ttl, brut)
         _CACHE.move_to_end(url)
         # Plein : on évince les moins récemment utilisées (avant, tout le cache
         # était vidé d'un coup, genres et plateformes compris).
@@ -104,6 +104,43 @@ def _cache_put(url, data, ttl):
 
 class TMDBError(RuntimeError):
     """Erreur d'appel TMDB (réseau, clé invalide, quota…)."""
+
+
+_ESSAIS = 3                 # demandes au plus pour une réponse (débit dépassé, panne passagère)
+_ATTENTE_MAX = 3            # secondes d'attente au plus avant de redemander
+
+
+def _telecharger(url, timeout):
+    """Le texte JSON d'une adresse. TMDB sature (429) ou bafouille (5xx) : on
+    redemande un peu plus tard au lieu d'afficher une erreur."""
+    for essai in range(_ESSAIS):
+        code, corps, entetes = reseau.lire(url, timeout, "application/json")
+        if code == 200:
+            return corps
+        if essai + 1 < _ESSAIS and (code == 429 or code >= 500):
+            try:
+                pause = float(entetes.get("Retry-After"))
+            except (TypeError, ValueError):
+                pause = 0.4 * (essai + 1)
+            time.sleep(min(max(pause, 0.1), _ATTENTE_MAX))
+            continue
+        if code == 401:
+            raise TMDBError("Clé API TMDB invalide.")
+        raise _Reponse(code)
+
+
+class _Reponse(TMDBError):
+    """TMDB a répondu, mais par un refus."""
+
+    def __init__(self, code):
+        super().__init__(f"TMDB a répondu HTTP {code}.")
+        self.code = code
+
+
+def _note(r):
+    """Note sur 10, arrondie. TMDB envoie parfois « null » pour un titre sans
+    vote : une seule de ces notes faisait échouer toute la page."""
+    return round(r.get("vote_average") or 0, 1)
 
 
 class TMDB:
@@ -127,17 +164,20 @@ class TMDB:
         if cached is not None:
             return cached
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8", "replace"))
-        except urllib.error.HTTPError as exc:
-            if exc.code == 401:
-                raise TMDBError("Clé API TMDB invalide.") from exc
-            raise TMDBError(f"TMDB a répondu HTTP {exc.code}.") from exc
-        except (urllib.error.URLError, OSError, ValueError, TimeoutError,
-                http.client.HTTPException) as exc:  # ex. IncompleteRead
-            raise TMDBError(f"TMDB injoignable : {exc}") from exc
+            brut = _telecharger(url, self.timeout)
+            data = json.loads(brut)
+            if not isinstance(data, dict):
+                raise ValueError("réponse inattendue")
+        except (TMDBError, reseau.Panne, ValueError) as exc:
+            panne = not isinstance(exc, TMDBError) or getattr(exc, "code", 0) >= 500
+            ancienne = _cache_get(url, perimee=True) if panne else None
+            if ancienne is not None:
+                return ancienne
+            if isinstance(exc, TMDBError):
+                raise
+            raise TMDBError("TMDB ne répond pas. Réessaie dans un instant.") from exc
         if self.cache:
-            _cache_put(url, data, _cache_ttl(path))   # on ne mémorise que les succès
+            _cache_put(url, brut, _cache_ttl(path))   # on ne mémorise que les succès
         return data
 
     # -- images ------------------------------------------------------------
@@ -271,7 +311,7 @@ class TMDB:
 
     def season(self, tmdb_id, season_number):
         d = self._get(f"/tv/{tmdb_id}/season/{season_number}")
-        return [self._episode(e) for e in d.get("episodes", [])]
+        return [self._episode(e) for e in d.get("episodes") or []]
 
     def sortie_salles(self, tmdb_id):
         """Date de sortie au cinéma dans la région (type 3, sinon 2 = sortie
@@ -303,7 +343,7 @@ class TMDB:
             "resume": r.get("overview") or "",
             "affiche": self.image_url(r.get("poster_path")),
             "fond": self.image_url(r.get("backdrop_path"), "w780"),
-            "note_tmdb": round(r.get("vote_average", 0), 1),
+            "note_tmdb": _note(r),
         }
 
     def _providers(self, d):
@@ -459,9 +499,8 @@ class TMDB:
         coll = d.get("belongs_to_collection")
         brief.update({
             "duree": d.get("runtime"),
-            "genres": [g["name"] for g in d.get("genres", [])],
+            "genres": [g["name"] for g in d.get("genres") or []],
             "pays": (d.get("origin_country") or [None])[0],
-            "note_tmdb": round(d.get("vote_average", 0), 1),
             "revenue": d.get("revenue"),
             "bande_annonce": self._trailer(d),
             "plateformes": self._providers(d),
@@ -487,12 +526,11 @@ class TMDB:
                     "nom": s.get("name"),
                     "nb_episodes": s.get("episode_count"),
                     "affiche": self.image_url(s.get("poster_path"))}
-                   for s in d.get("seasons", [])
-                   if s.get("season_number", 0) >= 1]
+                   for s in d.get("seasons") or []
+                   if (s.get("season_number") or 0) >= 1]
         brief.update({
-            "genres": [g["name"] for g in d.get("genres", [])],
+            "genres": [g["name"] for g in d.get("genres") or []],
             "pays": (d.get("origin_country") or [None])[0],
-            "note_tmdb": round(d.get("vote_average", 0), 1),
             "duree": (d.get("episode_run_time") or [None])[0],
             # Saisons qui ont des épisodes : une saison annoncée vide faisait
             # croire à une synchro incomplète, relancée à chaque ouverture.

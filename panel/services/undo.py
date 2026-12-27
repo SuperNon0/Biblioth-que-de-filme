@@ -114,6 +114,7 @@ def annuler(jeton, compte_id):
                 conn.execute("DELETE FROM liste_items WHERE liste_id = ? AND titre_id = ?",
                              (data["liste_id"], data["titre_id"]))
         conn.commit()
+        db.change()
     except Exception:
         conn.rollback()
         raise
