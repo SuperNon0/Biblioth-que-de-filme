@@ -30,9 +30,12 @@ Variables d'environnement (en plus de celles de passerelle_auth.py) :
 
 from __future__ import annotations
 
+import base64
 import collections
 import hmac
 import hashlib
+import gzip
+import http.client
 import json
 import os
 import re
@@ -50,12 +53,12 @@ from html import escape
 from pathlib import Path
 from typing import Any, Callable
 
-from flask import Response, abort, g, has_request_context, jsonify, redirect, request, send_from_directory
+from flask import Response, abort, after_this_request, g, has_request_context, jsonify, redirect, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 import passerelle_auth as pa
 
-VERSION_KIT = "1.1.1"  # même numéro que le kit Node : 1.1.1 = site ouvert même sans agent
+VERSION_KIT = "1.4.0"  # même numéro que le kit Node : 1.4.0 = kit.ia (demandes à Claude par le hub) ; 1.3.0 = interface commune compressée et gardée par le navigateur ; 1.2.1 = code de Claude à usage unique entre processus
 VERSIONS_COMMUNES = ("v1",)
 TYPES = ("texte", "nombre", "interrupteur", "liste")
 
@@ -464,6 +467,16 @@ def _maintenant_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _type_image(octets: bytes) -> str:
+    """Le type d'une photo d'après ses premiers octets (jamais d'après son nom)."""
+    for debut, type_ in ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif")):
+        if octets.startswith(debut):
+            return type_
+    if octets[:4] == b"RIFF" and octets[8:12] == b"WEBP":
+        return "image/webp"
+    raise ValueError("Photo illisible : JPEG, PNG, WebP ou GIF seulement.")
+
+
 def _ecrire_atomique(chemin: Path, contenu: str) -> None:
     tmp = chemin.with_name(chemin.name + ".tmp")
     tmp.write_text(contenu, encoding="utf-8")
@@ -479,6 +492,7 @@ class Kit:
         self.app, self.id, self.nom = app, id, nom
         self.identite_defaut = identite
         self.dossier = Path(os.environ.get("PASSERELLE_DONNEES") or donnees).resolve()
+        self._icones_essai: dict[str, float] = {}
         self.dossier.mkdir(parents=True, exist_ok=True)
         racine = Path(app.root_path)
         self.fichier_nouveautes = (racine / nouveautes) if not os.path.isabs(nouveautes) else Path(nouveautes)
@@ -507,6 +521,7 @@ class Kit:
         self._erreurs = collections.deque(maxlen=200)
         self._verrou_secours = threading.Lock()
         self._secours_essai: dict[str, float] = {}
+        self._gzip: dict[str, tuple] = {}
         self._charger_erreurs()
         self._abonnes: dict[str, list[Callable]] = {}
         self._evenements = collections.deque(maxlen=200)
@@ -751,6 +766,26 @@ class Kit:
             return True
         code, d = self._appeler_hub("POST", "/api/site/v1/botpanel/notifier", corps)
         return code == 200, str(d.get("message") or d.get("erreur") or "")
+
+    def ia(self, consigne: str, texte: str = "", images: list | None = None, schema: dict | None = None,
+           usage: str = "") -> dict:
+        """Une petite demande à Claude, par le hub (il garde la clé et compte la dépense) :
+
+            r = kit.ia("Donne le total et la date de ce ticket.", images=[photo], usage="lire un ticket",
+                       schema={"type": "object", "properties": {"total": {"type": "number"}, "date": {"type": "string"}},
+                               "required": ["total", "date"], "additionalProperties": False})
+            if r["ok"]: r["donnees"]["total"]          # sans schema : r["texte"]
+            else: r["message"]                         # à montrer à la personne ; r["raison"] pour le code
+
+        images : octets (bytes) de photos JPEG, PNG, WebP ou GIF, 5 au plus, 3,5 Mo chacune. La réponse peut prendre
+        plus d'une minute : montre une attente. Ne lève pas d'erreur si l'IA ne répond pas."""
+        corps = {"consigne": consigne, "texte": texte, "usage": usage, "schema": schema,
+                 "images": [{"type": _type_image(i), "donnees": base64.b64encode(i).decode()} for i in images or []]}
+        code, d = self._appeler_hub("POST", "/api/site/v1/ia", corps, delai=100)
+        ok = code == 200 and bool(d.get("ok"))
+        return {"ok": ok, "texte": str(d.get("texte") or ""), "donnees": d.get("donnees"),
+                "raison": "" if ok else str(d.get("raison") or "erreur"),
+                "message": "" if ok else str(d.get("message") or d.get("erreur") or "L'IA n'a pas répondu.")}
 
     def action(self, nom: str, titre: str, donnees: dict | None = None):
         """Déclare une action que BotPanel peut lancer (bouton d'une notification, commande), par le hub :
@@ -1076,7 +1111,7 @@ class Kit:
         return self._appeler_hub(methode, chemin, corps, u)
 
     def _appeler_hub(self, methode: str, chemin: str, corps: dict | None = None,
-                     u: pa.Utilisateur | None = None) -> tuple[int, dict]:
+                     u: pa.Utilisateur | None = None, delai: float = 4) -> tuple[int, dict]:
         """Le site parle au hub avec son jeton (site.json) ; u : la personne pour qui, si besoin."""
         sj = self.site_json() or {}
         hub, jeton = str(sj.get("hub") or ""), str(sj.get("jeton") or "")
@@ -1090,7 +1125,7 @@ class Kit:
                                      data=json.dumps(corps).encode() if corps is not None else None,
                                      headers=entetes)
         try:
-            with urllib.request.urlopen(req, timeout=4) as r:   # noqa: S310 (adresse du hub, de site.json)
+            with urllib.request.urlopen(req, timeout=delai) as r:   # noqa: S310 (adresse du hub, de site.json)
                 return r.status, json.loads(r.read(1 << 20) or b"{}")
         except urllib.error.HTTPError as e:
             try:
@@ -1382,10 +1417,37 @@ class Kit:
             if dossier is None:
                 return Response("Interface commune introuvable : ni l'agent, ni le hub ne l'ont donnée.", status=503,
                                 mimetype="text/plain")
-            r = send_from_directory(dossier, chemin, max_age=0)
-            r.headers["Cache-Control"] = "no-cache"
-            return r
+            return kit._servir_interface(dossier, chemin)
         regle("/commun/<version>/<path:chemin>", "commun", commun)
+
+        # Passe avant les after_request du site : une page qu'il compresse lui-même porte déjà l'empreinte.
+        @app.before_request
+        def _versionner_ensuite():
+            after_this_request(_versionner)
+
+        def _versionner(r):
+            if r.mimetype != "text/html" or r.direct_passthrough or r.is_streamed or r.headers.get("Content-Encoding"):
+                return r
+            # Une page que le site laisse garder par le navigateur ne reçoit pas l'empreinte : elle vieillirait avec.
+            if r.headers.get("Cache-Control") and not (r.cache_control.no_cache or r.cache_control.no_store):
+                return r
+            avant = r.get_data()
+            apres = kit.versionner(avant.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+            if apres != avant:
+                r.set_data(apres)
+                # La page porte l'empreinte : elle doit toujours être redemandée, sinon elle garderait l'ancien style.
+                r.headers.pop("ETag", None)
+                r.headers.pop("Last-Modified", None)
+                r.headers.setdefault("Cache-Control", "no-cache")
+                g.page_versionnee = True
+            return r
+
+        # Enregistré à la création du kit, donc passé en dernier : si le site a rendu la page gardable entre-temps, non.
+        @app.after_request
+        def _page_versionnee_jamais_gardee(r):
+            if g.get("page_versionnee") and not (r.cache_control.no_cache or r.cache_control.no_store):
+                r.headers["Cache-Control"] = "no-cache"
+            return r
 
         # --- appli sur l'écran d'accueil (règle PWA de la charte)
         def manifeste():
@@ -1398,6 +1460,10 @@ class Kit:
         regle("/manifest.webmanifest", "manifeste", manifeste)
 
         def icone(nom):
+            # Le logo dessiné par le hub (site.json « icone »), sinon les icônes du site lui-même.
+            p = kit.icone_du_hub(nom)
+            if p is not None:
+                return send_from_directory(p.parent, p.name, mimetype="image/png", max_age=3600)
             r = send_from_directory(kit.dossier_icones, nom, max_age=86400)
             return r
         for nom in ("icone-192.png", "icone-512.png", "icone-maskable.png", "apple-touch-icon.png"):
@@ -1503,7 +1569,8 @@ class Kit:
         raise ErreurOutil("Action inconnue : etat, journal, verifier, comptes, mettre_a_jour ou revenir.")
 
     def _parcourir(self) -> dict:
-        """Ouvre chaque page de self.parcours en interne, comme la personne connectée, et dit ce qui ne va pas."""
+        """Ouvre chaque page de self.parcours et de la barre (kit.menu), comme la personne connectée, et dit ce qui
+        ne va pas."""
         u = self.utilisateur()
         sj = self.site_json() or {}
         cles = [c.get("valeur") for c in sj.get("cles") or [] if isinstance(c, dict)] or [pa._cle_passerelle()]
@@ -1511,17 +1578,37 @@ class Kit:
                    "X-Authentik-Username": u.email if u else "verification", "X-Authentik-Groups":
                    "|".join(u.groupes) if u else self.groupe_admins()}
         pages, echecs = [], 0
-        client = self.app.test_client()
-        for chemin in self.parcours:
+        ouvrir = self._ouvrir_en_vrai() or (lambda chemin, h: self.app.test_client().get(chemin, headers=h).status_code)
+        barre = [m.adresse.split("#")[0] for m in self.menus
+                 if m.adresse.startswith("/") and (not m.admin or not u or self.est_admin())]
+        for chemin in dict.fromkeys([*self.parcours, *barre]):
             t0 = time.perf_counter()
             try:
-                statut = client.get(chemin, headers=entetes).status_code
+                statut = ouvrir(chemin, entetes)
             except Exception:  # noqa: BLE001 : une page qui plante doit apparaître, pas tout casser
                 statut = 500
             echecs += statut >= 400
             pages.append({"page": chemin, "statut": statut, "ok": statut < 400,
                           "ms": round((time.perf_counter() - t0) * 1000)})
         return {"bilan": "tout est OK" if not echecs else f"{echecs} page(s) en échec", "pages": pages}
+
+    @staticmethod
+    def _ouvrir_en_vrai() -> Callable | None:
+        """Kit monté dans une autre appli (FastAPI) : ses pages à elle ne sont pas dans Flask, on passe donc par l'adresse
+        locale du serveur. Sinon None : appel interne, qui marche même avec un seul processus."""
+        scope = request.environ.get("asgi.scope")
+        hote, port = (scope.get("server") or (None, None)) if isinstance(scope, dict) else (None, None)
+        if not port:
+            return None
+
+        def ouvrir(chemin: str, entetes: dict) -> int:
+            c = http.client.HTTPConnection(hote, port, timeout=8)
+            try:
+                c.request("GET", chemin, headers={k: v.encode("utf-8") for k, v in entetes.items()})
+                return c.getresponse().status        # une redirection compte comme bonne, sans la suivre
+            finally:
+                c.close()
+        return ouvrir
 
     def _mcp_traiter(self, m: dict) -> dict | None:
         id_, methode, p = m.get("id"), m.get("method"), m.get("params") or {}
@@ -1622,6 +1709,9 @@ class Kit:
             return flask_(pa.jeton(kit.base_publique(), form, request.headers.get("Authorization", "")))
 
         def deconnecter():
+            # En-tête posé par nos pages : le formulaire d'un autre site ne peut pas l'envoyer.
+            if not (request.headers.get("X-Site") or request.headers.get("X-Hub")):
+                return jsonify({"ok": False, "erreur": "Demande refusée : recharge la page."}), 403
             if not (kit._hub() or kit.est_admin()):
                 return jsonify({"ok": False, "erreur": "Réservé aux administrateurs."}), 403
             return jsonify({"ok": True, "generation": pa.tout_deconnecter()})
@@ -1649,8 +1739,127 @@ class Kit:
                 out[d.name] = ""
         return out
 
+    # ---------------------------------------------------------------- interface commune : servie vite (24/12/2026)
+    # Une page demande /commun/v1/commun.css?v=<empreinte> (ajouté tout seul) : le navigateur garde le fichier, sans
+    # revérifier à chaque page. Une nouvelle interface = une nouvelle empreinte = une nouvelle adresse. Une empreinte
+    # qui n'est pas celle de la copie servie n'est jamais gardée. Sans « ?v= » : toujours revérifié, comme avant.
+    COMPRIMES = (".css", ".js", ".svg", ".json")
+
+    @staticmethod
+    def _manifeste_du_dossier(dossier: Path) -> dict:
+        try:
+            m = json.loads((dossier / "manifeste.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return m if isinstance(m, dict) else {}
+
+    def _empreinte_du_dossier(self, dossier: Path) -> str:
+        e = str(self._manifeste_du_dossier(dossier).get("empreinte", ""))
+        return e if re.fullmatch(r"[0-9a-f]{3,64}", e) else ""
+
+    def _empreinte_connue(self, dossier: Path, chemin: str, v: str) -> bool:
+        """v = l'empreinte de toute l'interface, ou le début de celle de ce fichier (polices : posée par le hub dans
+        commun.css, pour ne pas reprendre toutes les polices quand seule une couleur change)."""
+        if not re.fullmatch(r"[0-9a-f]{3,64}", v):
+            return False
+        m = self._manifeste_du_dossier(dossier)
+        fichiers = m.get("fichiers") if isinstance(m.get("fichiers"), dict) else {}
+        f = fichiers.get(chemin) if isinstance(fichiers.get(chemin), dict) else {}
+        return v == m.get("empreinte") or (len(v) >= 12 and str(f.get("sha256", "")).startswith(v))
+
+    def versionner(self, html: str) -> str:
+        """Ajoute l'empreinte aux fichiers communs d'une page. Fait tout seul pour les pages Flask ; un site FastAPI
+        l'appelle sur ses pages avant de les envoyer (avec « Cache-Control: no-cache » sur la page)."""
+        if "/commun/v" not in html:
+            return html
+        empreintes: dict[str, str] = {}
+
+        def ajouter(m: re.Match) -> str:
+            v = m.group(2)
+            if v not in empreintes:
+                # Seulement une copie déjà là : jamais de téléchargement pendant qu'une page s'affiche.
+                dossier = next((d for d in (self._dossier_commun() / v, self.dossier / "commun-secours" / v)
+                                if (d / "manifeste.json").exists()), None)
+                empreintes[v] = self._empreinte_du_dossier(dossier) if dossier else ""
+            return f"{m.group(0)}?v={empreintes[v]}" if empreintes[v] else m.group(0)
+        return re.sub(r"""(["'])/commun/(v[0-9]+)/(?:commun\.css|commun\.js|icones\.svg)(?=["'#])""", ajouter, html)
+
+    def _servir_interface(self, dossier: Path, chemin: str) -> Response:
+        # Le dossier réel, une fois pour toutes : l'agent peut changer le lien entre l'empreinte et le fichier.
+        dossier = dossier.resolve()
+        cache = "no-cache"
+        if chemin not in ("manifeste.json", "sw.js") and self._empreinte_connue(dossier, chemin, request.args.get("v", "")):
+            cache = "public, max-age=31536000, immutable"
+        r = self._comprime(dossier / chemin) if chemin.endswith(self.COMPRIMES) and "gzip" in request.accept_encodings else None
+        if r is None:
+            r = send_from_directory(dossier, chemin, max_age=0)
+        if chemin.endswith(self.COMPRIMES):
+            r.vary.add("Accept-Encoding")
+        r.headers["Cache-Control"] = cache
+        return r
+
+    def _comprime(self, fichier: Path) -> Response | None:
+        """Le fichier compressé, gardé en mémoire tant qu'il ne change pas ; None : à envoyer tel quel."""
+        try:
+            s = fichier.stat()
+            etat = (str(fichier), s.st_ino, s.st_mtime_ns, s.st_size)
+            deja = self._gzip.get(fichier.name)
+            if deja is None or deja[0] != etat:
+                brut = fichier.read_bytes()
+                deja = self._gzip[fichier.name] = (etat, hashlib.sha256(brut).hexdigest()[:32], gzip.compress(brut, 6, mtime=0))
+        except OSError:
+            return None
+        r = Response(deja[2], content_type=self.TYPES_INTERFACE[fichier.suffix], headers={"Content-Encoding": "gzip"})
+        r.set_etag(deja[1] + "-gz")
+        return r.make_conditional(request)
+
+    TYPES_INTERFACE = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                       ".svg": "image/svg+xml; charset=utf-8", ".json": "application/json"}
+
     def _dossier_commun(self) -> Path:
         return Path(os.environ.get("PASSERELLE_SITE_JSON", "/var/lib/passerelle-agent/site.json")).parent / "commun"
+
+    # ---------------------------------------------------------------- logo dessiné par le hub (module logos)
+    # site.json « icone » : {"empreinte": "…", "fichiers": {"icone-192.png": "https://hub/marque/site-3-192.png?v=…"}}.
+    # Le kit prend chaque image une fois sur le hub (adresse ouverte sans connexion), la garde dans
+    # PASSERELLE_DONNEES/icones-hub/<empreinte>/ et la sert lui-même. Hub injoignable : les icônes du site.
+    ICONES_HUB = ("icone-192.png", "icone-512.png", "icone-maskable.png", "apple-touch-icon.png")
+
+    def icone_du_hub(self, nom: str) -> Path | None:
+        sj = self.site_json() or {}
+        ic = sj.get("icone")
+        if nom not in self.ICONES_HUB or not isinstance(ic, dict):
+            return None
+        e = str(ic.get("empreinte") or "")
+        url = str((ic.get("fichiers") or {}).get(nom) or "") if isinstance(ic.get("fichiers"), dict) else ""
+        hub = str(sj.get("hub") or "").rstrip("/")
+        if not re.fullmatch(r"[0-9a-f]{10}", e) or not hub or not url.startswith(hub + "/marque/"):
+            return None
+        p = self.dossier / "icones-hub" / e / nom
+        if p.exists():
+            return p
+        cle = f"{e}/{nom}"
+        if time.time() - self._icones_essai.get(cle, 0) < 60:
+            return None                                   # dernier essai raté il y a moins d'une minute
+        self._icones_essai[cle] = time.time()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "passerelle-kit"})
+            with urllib.request.urlopen(req, timeout=5) as r:   # noqa: S310 (adresse du hub, de site.json)
+                b = r.read((1 << 20) + 1)
+            if len(b) > 1 << 20 or not b.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("ce n'est pas une image PNG")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_bytes(b)
+            os.replace(tmp, p)
+            # Les anciens logos (autre couleur, autre symbole) ne servent plus.
+            for vieux in (self.dossier / "icones-hub").iterdir():
+                if vieux.name != e and vieux.is_dir():
+                    shutil.rmtree(vieux, ignore_errors=True)
+            return p
+        except Exception as ex:  # noqa: BLE001 : le site garde ses propres icônes
+            self.noter_erreur(f"Logo du hub : {ex}", chemin="/" + nom)
+            return None
 
     # ---------------------------------------------------------------- interface commune : copie de secours
     # Sans agent (site pas encore branché au panel), le site s'affiche quand même : le kit prend lui-même

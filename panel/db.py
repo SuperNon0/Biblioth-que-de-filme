@@ -9,6 +9,7 @@ Aucune dépendance externe : le module ``sqlite3`` est fourni avec Python.
 """
 import json
 import logging
+import secrets
 import sqlite3
 import threading
 import time
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS titres (
     rangement_le  INTEGER,                       -- quand ce choix a été fait
     date_ajout    INTEGER,
     maj           INTEGER,
+    fiche_maj     INTEGER,                       -- dernière relecture de la fiche chez TMDB
     UNIQUE(compte_id, tmdb_id, type)
 );
 
@@ -183,6 +185,20 @@ CREATE INDEX IF NOT EXISTS idx_items_titre    ON liste_items(titre_id);
 _local = threading.local()
 _DB_PATH = None
 
+# Numéro qui change à chaque écriture (et à chaque démarrage) : une réponse déjà
+# calculée est encore bonne tant qu'il n'a pas bougé (voir services/memo.py). Le
+# site est seul à écrire dans sa base.
+_ecritures = [secrets.token_hex(4), 0]
+
+
+def version():
+    return f"{_ecritures[0]}-{_ecritures[1]}"
+
+
+def change():
+    """À appeler après une écriture faite sans passer par ``run`` ni ``ensemble``."""
+    _ecritures[1] += 1
+
 
 def init(db_path):
     """Prépare le chemin de la base et crée le schéma si besoin."""
@@ -216,6 +232,7 @@ def ensure_system_lists(compte_id):
             "INSERT OR IGNORE INTO listes (compte_id, nom, systeme, cree) "
             "VALUES (?, ?, ?, ?)", (compte_id, nom, systeme, now))
     conn.commit()
+    change()
 
 
 def audit(action, acteur=None, cible=None, detail=None):
@@ -384,6 +401,9 @@ def _migrate(conn):
     if "rangement" not in cols:
         conn.execute("ALTER TABLE titres ADD COLUMN rangement TEXT")
         conn.execute("ALTER TABLE titres ADD COLUMN rangement_le INTEGER")
+    # Plateformes, note, date de sortie… : relues de temps en temps (v31.5).
+    if "fiche_maj" not in cols:
+        conn.execute("ALTER TABLE titres ADD COLUMN fiche_maj INTEGER")
     ep_cols = {r[1] for r in conn.execute("PRAGMA table_info(episodes)")}
     if "notifie" not in ep_cols:
         conn.execute("ALTER TABLE episodes ADD COLUMN notifie INTEGER DEFAULT 0")
@@ -442,6 +462,15 @@ def connect():
     return conn
 
 
+def fermer():
+    """Referme la connexion du fil d'exécution (travaux d'arrière-plan qui se
+    terminent) : elle ne reste pas ouverte pour rien."""
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        _local.conn = None
+        conn.close()
+
+
 def q(sql, params=()):
     """Requête de lecture → liste de dicts."""
     cur = connect().execute(sql, params)
@@ -468,6 +497,7 @@ def _ecrire(sql, params):
     except Exception:
         conn.rollback()
         raise
+    change()
     return cur
 
 
@@ -487,6 +517,7 @@ def ensemble():
     try:
         yield
         conn.commit()
+        change()
     except BaseException:
         conn.rollback()
         raise

@@ -17,7 +17,7 @@ import auth
 import db
 import genres as genres_fr
 from context import get_tmdb
-from services import sync, undo
+from services import fraicheur, sync, undo
 from tmdb import TMDBError
 
 bp = Blueprint("titles", __name__, url_prefix="/api")
@@ -49,10 +49,14 @@ def _titre(titre_id):
     return t
 
 
-def _saisons(titre_id):
-    """Épisodes groupés par saison, avec compteurs vus / diffusés / total."""
+def _saisons(titre_id, resumes=True):
+    """Épisodes groupés par saison, avec compteurs vus / diffusés / total. Sans
+    ``resumes``, chaque épisode dit seulement s'il en a un (``r``) : pour une série
+    de mille épisodes, ces textes font les quatre cinquièmes de la fiche et l'on
+    n'en lit que deux ou trois (voir ``/title/<id>/resumes``)."""
+    texte = "resume" if resumes else "COALESCE(resume, '') != '' AS r"
     eps = sync.flag_diffuses(db.q(
-        "SELECT id, saison, numero, nom, resume, duree, date_diff, vu, nb_vues, "
+        f"SELECT id, saison, numero, nom, {texte}, duree, date_diff, vu, nb_vues, "
         "derniere_vue FROM episodes WHERE titre_id = ? ORDER BY saison, numero",
         (titre_id,),
     ))
@@ -89,6 +93,8 @@ def preview():
     except (TMDBError, ValueError) as exc:
         return jsonify(error=str(exc)), 502
     detail["genres"] = genres_fr.normaliser(detail.get("genres"))
+    if request.args.get("leger") == "1":     # menu rapide et cartes de Swipe
+        detail = {k: detail.get(k) for k in ("tmdb_id", "type", "genres", "duree", "nb_saisons", "plateformes")}
     return jsonify(detail)
 
 
@@ -113,31 +119,16 @@ def detail(titre_id):
     t = _titre(titre_id)
     if not t:
         return jsonify(error="Titre introuvable."), 404
-    # Complète casting/équipe pour les titres ajoutés avant (mise à jour légère
-    # des seules colonnes concernées : pas de ré-écriture ni de re-téléchargement
-    # de l'affiche, pour un chargement rapide). On rafraîchit aussi les
-    # plateformes si elles n'ont pas encore l'info de MODE (abonnement/achat…),
-    # pour que « où regarder » soit complet sur les titres déjà en base.
-    plats = t.get("plateformes") or []
-    plats_sans_mode = bool(plats) and not any("mode" in p for p in plats)
-    # Casting jamais récupéré = NULL. Un casting vide (« [] », TMDB n'en a pas)
-    # ne relance plus un appel TMDB bloquant à chaque ouverture de la fiche.
-    sans_casting = db.q1("SELECT casting IS NULL AS n FROM titres WHERE id = ?",
-                         (titre_id,))["n"]
-    if t["tmdb_id"] and (sans_casting or plats_sans_mode):
+    if request.args.get("frais") == "1" and fraicheur.a_relire(t):
+        # Claude (MCP) n'a qu'une demande : la fiche est relue avant de répondre.
         try:
-            tmdb = get_tmdb()
-            d = tmdb.movie(t["tmdb_id"]) if t["type"] == "film" else tmdb.tv(t["tmdb_id"])
-            db.run("UPDATE titres SET casting=?, equipe=?, plateformes=? WHERE id=?", (
-                json.dumps(d.get("casting", []), ensure_ascii=False),
-                json.dumps(d.get("equipe", []), ensure_ascii=False),
-                json.dumps(d.get("plateformes", []), ensure_ascii=False), titre_id))
-            t["casting"] = d.get("casting", [])
-            t["equipe"] = d.get("equipe", [])
-            t["plateformes"] = d.get("plateformes", [])
+            if fraicheur.relire(titre_id, get_tmdb()):
+                t = _titre(titre_id)
         except TMDBError:
             pass
-    payload = {"titre": t}
+    # Fiche trop vieille : l'écran s'ouvre avec ce qu'on a, puis l'interface
+    # demande la relecture (« /rafraichir »).
+    payload = {"titre": t, "a_relire": fraicheur.a_relire(t)}
     if t["type"] == "film":
         payload["visionnages"] = _visionnages(titre_id)
     else:
@@ -157,16 +148,49 @@ def detail(titre_id):
                 _derniere_resync[titre_id] = time.time()
                 _resync_episodes_bg(get_tmdb(), titre_id, t["tmdb_id"])
                 payload["sync_pending"] = True
-        payload["saisons"] = _saisons(titre_id)
+        payload["saisons"] = _saisons(titre_id, resumes=request.args.get("leger") != "1")
         payload["prochain_episode"] = _prochain_episode(titre_id)
         from services import statistics
         payload["temps"] = statistics.temps_serie(titre_id)
         # De côté ou abandonnée : le rangement calculé, comme sur les cartes.
         t["rangement"] = _progression(titre_id)["rangement"]
     payload["alerte"] = db.q1(
-        "SELECT canal FROM alertes WHERE titre_id = ?", (titre_id,))
+        "SELECT canal FROM alertes WHERE titre_id = ? ORDER BY canal", (titre_id,))
     payload["journal"] = _journal(titre_id)
     return jsonify(payload)
+
+
+@bp.get("/title/<int:titre_id>/resumes")
+@auth.login_required
+def resumes(titre_id):
+    """Résumés des épisodes d'une saison : ``{"resumes": {numéro: texte}}``."""
+    if not _owns(titre_id):
+        return jsonify(error="Titre introuvable."), 404
+    return jsonify(resumes={r["numero"]: r["resume"] for r in db.q(
+        "SELECT numero, resume FROM episodes WHERE titre_id = ? AND saison = ? AND resume != ''",
+        (titre_id, request.args.get("saison", 0, type=int)))})
+
+
+@bp.post("/title/<int:titre_id>/rafraichir")
+@auth.login_required
+def rafraichir(titre_id):
+    """Relit la fiche chez TMDB si elle date (plateformes, note, sortie, résumé…).
+
+    ``change`` : les champs qui ont bougé ; ``titre`` : la fiche à jour, seulement
+    s'il y en a. Rien de ce qui est à la personne (statut, vues, listes) ne change."""
+    t = _titre(titre_id)
+    if not t:
+        return jsonify(error="Titre introuvable."), 404
+    if not fraicheur.a_relire(t):
+        return jsonify(ok=True, change=[])
+    try:
+        change = fraicheur.relire(titre_id, get_tmdb())
+    except TMDBError as exc:
+        return jsonify(error=str(exc)), 502
+    if not change:
+        return jsonify(ok=True, change=[])
+    etat = etat_titre(titre_id)
+    return jsonify(ok=True, change=change, titre=_titre(titre_id), **({"etat": etat} if etat else {}))
 
 
 def _visionnages(titre_id):
@@ -284,6 +308,26 @@ def _noter_journal(lot, titre_id, type_, label, jour, rang=0):
     lot.ajoute("journal", db.log_event(titre_id, type_, label, cree))
 
 
+def _oublier(lot, titre_id, cond, params=(), une=False):
+    """Retire du journal les lignes d'un marquage défait (``une`` : la plus récente
+    seulement) : un épisode décoché restait « vu mardi » dans l'historique."""
+    lignes = db.q(f"SELECT * FROM journal WHERE titre_id = ? AND {cond} "
+                  f"ORDER BY cree DESC, id DESC{' LIMIT 1' if une else ''}", (titre_id, *params))
+    lot.supprime("journal", lignes)
+    for ligne in lignes:
+        db.run("DELETE FROM journal WHERE id = ?", (ligne["id"],))
+
+
+def _oublier_visionnage(lot, v):
+    """La ligne du journal d'un visionnage de film : celle du même jour, la plus proche."""
+    meme_jour = "date(cree, 'unixepoch', 'localtime') = ?"
+    lignes = db.q(f"SELECT id FROM journal WHERE titre_id = ? AND type = 'film' AND (cree = ? OR {meme_jour}) "
+                  f"ORDER BY {meme_jour} DESC, ABS(cree - ?) LIMIT 1",
+                  (v["titre_id"], v["cree"], v["date"], v["date"], v["cree"] or 0))
+    if lignes:
+        _oublier(lot, v["titre_id"], "id = ?", (lignes[0]["id"],))
+
+
 # --- visionnages de films --------------------------------------------------
 @bp.post("/title/<int:titre_id>/watch")
 @auth.login_required
@@ -321,7 +365,9 @@ def del_watch(watch_id):
     lot = undo.Lot()
     with db.ensemble():
         lot.colonnes("titres", titre_id, ["statut"])
-        lot.supprime("visionnages", db.q("SELECT * FROM visionnages WHERE id = ?", (watch_id,)))
+        vues = db.q("SELECT * FROM visionnages WHERE id = ?", (watch_id,))
+        lot.supprime("visionnages", vues)
+        _oublier_visionnage(lot, vues[0])
         db.run("DELETE FROM visionnages WHERE id = ?", (watch_id,))
         # S'il n'y a plus aucun visionnage, le film n'est plus « vu » (correction
         # d'un marquage par erreur) : on repasse le statut à « à voir ».
@@ -426,6 +472,10 @@ def _marquer(titre_id, eps, action, lot, jour, detail=False):
             continue
         if detail and action in ("seen", "revu"):
             _noter_journal(lot, titre_id, "episode", _ep_label(e), jour, touches)
+        elif detail:             # décoché : toutes ses lignes ; un visionnage de moins : la dernière
+            code = _ep_label({**e, "nom": None})
+            _oublier(lot, titre_id, "type = 'episode' AND (label = ? OR label LIKE ?)",
+                     (code, code + " %"), une=action == "remove")
         touches += 1
     if touches and action in ("seen", "revu"):
         db.run("UPDATE titres SET rangement = NULL WHERE id = ?", (titre_id,))
@@ -583,6 +633,12 @@ def marquer_groupe(titre_id, eps, action, lot, saison=None, jour=None):
     if touches and action in ("seen", "revu"):
         _noter_journal(lot, titre_id, "serie" if saison is None else "saison",
                        "Série entière" if saison is None else f"Saison {saison}", jour)
+    elif touches and action == "remove":
+        _oublier(lot, titre_id, "type = ?" if saison is None else "type = ? AND label = ?",
+                 ("serie",) if saison is None else ("saison", f"Saison {saison}"), une=True)
+    elif touches:
+        _oublier(lot, titre_id, "type != 'film'" if saison is None else "(label = ? OR label LIKE ?)",
+                 () if saison is None else (f"Saison {saison}", f"S{saison:02d}E%"))
     return touches
 
 

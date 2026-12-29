@@ -22,7 +22,7 @@ function normFiche(d) {
     pays: t.pays, statut: t.statut, rangement: t.rangement || null, favori: !!t.favori, date_ajout: t.date_ajout, nb_saisons: t.nb_saisons,
     manuel: !!t.ajout_manuel, visionnages: d.visionnages || [], saisons: d.saisons || [],
     prochain: d.prochain_episode || null, temps: d.temps || null, alerte: d.alerte || null,
-    journal: d.journal || [], sync: !!d.sync_pending, enBiblio: true,
+    journal: d.journal || [], sync: !!d.sync_pending, vieille: !!d.a_relire, enBiblio: true,
   };
   F.P = progressionFiche(F);
   return F;
@@ -150,10 +150,11 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
   el.setAttribute("aria-label", t.titre || "Fiche");
   el.tabIndex = -1;
   /* État de la fenêtre, gardé d'un rendu à l'autre : onglet, saisons ouvertes,
-     épisodes et résumé dépliés, rangées similaires et saga.
+     épisodes et résumé dépliés, résumés d'épisodes déjà lus (par saison),
+     rangées similaires et saga.
      file / attente : marquages envoyés l'un après l'autre ; tour : nombre de
      marquages, pour écarter une lecture partie avant le dernier. */
-  const V = { F: null, onglet, saisons: new Map(), deplies: new Set(), resume: false, extras: {}, charges: false,
+  const V = { F: null, onglet, saisons: new Map(), deplies: new Set(), resumes: new Map(), relue: false, resume: false, extras: {}, charges: false,
     ctrl: new AbortController(), ferme: false, rendue: false, file: Promise.resolve(), attente: 0, tour: 0, avant: null, passe };
   const avant = document.activeElement;
   document.body.append(el);
@@ -171,7 +172,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
   setTimeout(() => el.focus({ preventScroll: true }), 40);
 
   const charger = async () => {
-    const d = t.lid ? normFiche(await api(`/api/title/${t.lid}`, { signal: V.ctrl.signal }))
+    const d = t.lid ? normFiche(await api(`/api/title/${t.lid}?leger=1`, { signal: V.ctrl.signal }))
       : normApercu(await api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}`, { signal: V.ctrl.signal }));
     if (!d.enBiblio && t.lid) return charger();   // ajouté entre-temps
     return d;
@@ -200,6 +201,24 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
     rendre();
     majCartes(t);
     if (F.sync) suivreSynchro();
+    if (F.vieille && !V.relue) rafraichir();
+  }
+
+  /* Fiche trop vieille : TMDB est relu derrière (plateformes, note, sortie…), et
+     seul ce qui a changé bouge à l'écran. */
+  async function rafraichir() {
+    V.relue = true;
+    let r;
+    try { r = await api(`/api/title/${V.F.lid}/rafraichir?etat=1`, { method: "POST", signal: V.ctrl.signal }); }
+    catch (_) { return; }                      // TMDB ne répond pas : la fiche reste comme elle est
+    V.F.vieille = false;
+    if (V.ferme || !r.titre || !V.F.enBiblio) return;
+    const n = normFiche({ titre: r.titre });
+    for (const c of ["titre", "annee", "date_sortie", "duree", "resume", "genres", "note_tmdb", "fond", "bande_annonce",
+      "plateformes", "casting", "equipe", "pays", "nb_saisons"]) V.F[c] = n[c];
+    for (const c of ["titre", "annee", "date_sortie", "duree", "note_tmdb", "fond"]) t[c] = n[c];
+    rendre();
+    await actualiserTitre(t, { etat: r.etat, par: V });
   }
 
   /* Série en cours de remplissage : on rafraîchit les saisons (≤ 1 min). */
@@ -210,7 +229,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
       if (V.ferme || !V.F || !V.F.lid) return;
       const tour = V.tour;
       try {
-        const d = normFiche(await api(`/api/title/${V.F.lid}`, { signal: V.ctrl.signal }));
+        const d = normFiche(await api(`/api/title/${V.F.lid}?leger=1`, { signal: V.ctrl.signal }));
         if (V.ferme) return;
         if (tour === V.tour) { V.F = d; rendre(); }
         if (d.sync) suivreSynchro();
@@ -442,7 +461,11 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
     const o = e.target.closest(".onglets [data-o], [data-o-cible]");
     if (o) { changerOnglet(o.dataset.o || o.dataset.oCible); return; }
     const act = e.target.closest("[data-act]");
-    if (act) { actionPrincipale(act.dataset.act, act); return; }
+    if (act) {
+      await actionPrincipale(act.dataset.act, act);
+      if (act.dataset.act === "alerte" && t.alerte) animer("sonner", $("[data-act=alerte] svg", el));
+      return;
+    }
     const lire = e.target.closest("[data-lire]");
     if (lire) {
       V.resume = !V.resume;
@@ -450,7 +473,12 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
       lire.textContent = V.resume ? "Réduire" : "Lire la suite";
       return;
     }
-    if (e.target.closest("[data-fav]")) { actionPrincipale("favori", e.target.closest("[data-fav]")); return; }
+    const coeur = e.target.closest("[data-fav]");
+    if (coeur) {
+      await actionPrincipale("favori", coeur);
+      if (V.F.favori) { animer("gonfler", $("[data-fav] svg", el)); animer("eclater", $("[data-fav]", el)); }
+      return;
+    }
     if (e.target.closest("[data-menu-fiche]")) { menuFiche(e.target.closest("[data-menu-fiche]")); return; }
     const delv = e.target.closest("[data-del-vision]");
     if (delv) {
@@ -489,6 +517,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
         const k = `${s}-${n}`;
         if (!V.deplies.delete(k)) V.deplies.add(k);
         epEl.classList.toggle("deplie", V.deplies.has(k));
+        lireResumes(s);
       }
     }
   });
@@ -505,6 +534,16 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
       } catch (err) { toastErr(err); }
     });
   });
+  /* Les résumés d'une saison arrivent quand on en déplie un premier : pour une
+     longue série, ils pesaient plus que toute la fiche. */
+  async function lireResumes(num) {
+    const s = V.F.saisons.find((x) => x.numero === num);
+    if (!V.F.enBiblio || !s || V.resumes.has(num) || !(s.episodes || []).some((e) => e.r)) return;
+    V.resumes.set(num, null);
+    try { V.resumes.set(num, (await api(`/api/title/${V.F.lid}/resumes?saison=${num}`, { signal: V.ctrl.signal })).resumes); }
+    catch (e) { V.resumes.delete(num); if (e.name !== "AbortError") toastErr(e); return; }
+    if (!V.ferme) dessinerSaison(V.F.saisons.find((x) => x.numero === num) || s);
+  }
   /* La case d'un épisode : vu, ou un visionnage de moins s'il l'est déjà. */
   function cocherEpisode(s, n, ck) {
     const ep = trouverEp(V.F, s, n) || {};
@@ -955,10 +994,11 @@ function htmlEp(e, F, V) {
   const etat = e.vu ? (e.nb_vues > 1 ? `vu ${e.nb_vues} fois` : "vu") : "pas vu";
   const ck = diffuse
     ? `<button type="button" class="ck${e.vu ? " on" : ""}" data-ck aria-pressed="${e.vu ? "true" : "false"}" aria-label="${codeEp(e.saison, e.numero)}, ${etat}. ${e.vu ? "Retirer un visionnage" : "Marquer vu"}">${e.vu && e.nb_vues > 1 ? `<span class="nb">×${e.nb_vues}</span>` : ic("check", "s16")}</button>`
-    : `<span class="decompte">${dans(joursJusqua(e.date_diff || isoLocal()))}</span>`;
+    : `<span class="decompte">${e.date_diff ? dans(joursJusqua(e.date_diff)) : "sans date"}</span>`;
+  const resume = e.resume || (V.resumes.get(e.saison) || {})[e.numero] || "";
   return `<div class="ep${hl ? " hl" : ""}${diffuse ? "" : " futur"}${V.deplies.has(`${e.saison}-${e.numero}`) ? " deplie" : ""}" data-s="${e.saison}" data-n="${e.numero}">
     <span class="nb">É${e.numero}</span>
-    <div class="nm"><b>${esc(e.nom || "Épisode " + e.numero)}</b>${meta.length ? `<span>${esc(meta.join(" · "))}</span>` : ""}${e.resume ? `<p>${esc(e.resume)}</p>` : ""}</div>
+    <div class="nm"><b>${esc(e.nom || "Épisode " + e.numero)}</b>${meta.length ? `<span>${esc(meta.join(" · "))}</span>` : ""}${resume ? `<p>${esc(resume)}</p>` : e.r ? `<p class="sk ln" aria-hidden="true"></p>` : ""}</div>
     ${diffuse ? `<button type="button" class="plus" data-ep-menu aria-label="Plus d'actions pour ${codeEp(e.saison, e.numero)}">${ic("dots", "s18")}</button>` : ""}
     ${ck}</div>`;
 }

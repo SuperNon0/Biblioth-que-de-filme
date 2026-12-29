@@ -61,7 +61,6 @@
   /* Le nom de la page est déjà allumé dans la barre du bas. */
   #p-bibliotheque .page-h, #p-decouvrir .page-t { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 }
-@media (prefers-reduced-motion: reduce) { .barre-p { transition: none; } }
 .dec-caches { text-align: center; margin: 12px 0 0; }
 .dec-caches[hidden] { display: none; }
 @media (min-width: 760px) and (max-width: 1199px) { #p-bibliotheque .page-h [data-palette] .lib { display: none; } }   /* tout sur une ligne */
@@ -142,8 +141,6 @@
 :root[data-legendes="0"] .po-cap { display: none; }
 :root[data-legendes="0"] .grille { row-gap: var(--po-gap); }
 @media (min-width: 760px) { .po-cap b { font-size: 13.5px; } .po-cap span { font-size: 12px; } }
-.ajoute .po-img { animation: pulse-acc .9s var(--ease); }
-@keyframes pulse-acc { 0% { box-shadow: 0 0 0 0 var(--acc-line); } 100% { box-shadow: 0 0 0 10px transparent; } }
 /* Cloche « M'alerter » sur les affiches de « Bientôt au cinéma » (A5). */
 .po-cloche {
   position: absolute; z-index: 5; right: 6px; bottom: 8px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
@@ -251,6 +248,7 @@
 .fi-barre .d { display: flex; gap: 8px; }
 .fiche.defile .fi-barre { background: var(--bg); border-bottom-color: var(--line); }
 .fiche.defile .fi-barre .tt { opacity: 1; }
+.fi-barre [data-fav] { position: relative; }
 .fiche.defile .fi-barre .ib.verre { background: var(--surface); border-color: var(--line); color: var(--text); }
 @media (min-width: 760px) { .fi-barre { padding-left: max(24px, calc((100% - 1120px) / 2 + 24px)); padding-right: max(24px, calc((100% - 1120px) / 2 + 24px)); } }
 .fi-head { position: relative; z-index: 2; display: flex; gap: 14px; align-items: flex-end; padding: calc(70px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px)); }
@@ -484,7 +482,9 @@
 .sw-act .n { display: inline-flex; align-items: center; gap: 2px; }
 .sw-act .n svg.i { width: 13px; height: 13px; color: var(--muted); }
 .swipe .vide { grid-area: 1 / 1; }
-@media (prefers-reduced-motion: reduce) { .sw-carte { transition: opacity .2s; } .sw-carte.dessous { transform: none; } }
+/* Moins d'animations (appareil, ou Apparence commune) : la commune coupe les durées. */
+@media (prefers-reduced-motion: reduce) { .sw-carte.dessous { transform: none; } }
+:root[data-mouvement="reduit"] .sw-carte.dessous { transform: none; }
 
 /* Page d'une personne. */
 .perso-act { margin-top: 16px; }

@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 
 import auth
 from context import get_tmdb
-from routes.library import annotate_library
+from routes.library import annotate_library, sans_resumes
 from services import personnes
 from tmdb import TMDBError
 
@@ -24,8 +24,9 @@ def person(person_id):
         return jsonify(error=str(exc)), 502
     # Étiquette le statut (Vu / À voir / En cours) et l'id local des films/séries
     # de la filmographie déjà en bibliothèque → badges + menu rapide fonctionnel.
-    data["films"] = annotate_library(data.get("films", []))
-    data["a_venir"] = annotate_library(data.get("a_venir", []))
+    data.pop("recents", None)           # sert aux annonces de sortie, pas à cette page
+    data["films"] = annotate_library(sans_resumes(data.get("films", [])))
+    data["a_venir"] = annotate_library(sans_resumes(data.get("a_venir", [])))
     suivi = next((p for p in personnes.suivies(auth.compte_courant_id()) if p["id"] == person_id), None)
     data["suivie"], data["notifier"] = bool(suivi), bool(suivi and suivi["notifier"])
     return jsonify(data)

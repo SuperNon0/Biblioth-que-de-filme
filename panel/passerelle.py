@@ -25,6 +25,28 @@ from passerelle_kit import Kit, Reglage
 RACINE = Path(__file__).resolve().parent.parent      # le dépôt (= /opt/cinetheque en production)
 kit: Kit | None = None
 
+# Réglages secrets : ils entrent, mais ne ressortent jamais (écran, hub, Claude).
+SECRETS = ("tmdb_api_key",)
+MASQUE = "•••••••• (enregistrée)"
+
+
+class KitCine(Kit):
+    """Le kit, sans les clés dans ce qu'il renvoie : ``/api/commun/reglages`` et
+    ``/api/commun/contrat`` donnaient la clé TMDB en clair au navigateur et à Claude,
+    alors que l'écran dit qu'elle n'est plus affichée."""
+
+    def valeurs(self, admin: bool = True) -> dict:
+        return {cle: (MASQUE if v else "") if cle in SECRETS else v
+                for cle, v in super().valeurs(admin=admin).items()}
+
+    def enregistrer(self, changes: dict) -> dict:
+        """Le masque renvoyé tel quel garde la clé d'avant ; un bout de masque est refusé."""
+        propres = {c: v for c, v in changes.items() if not (c in SECRETS and v == MASQUE)}
+        for cle in SECRETS:
+            if "•" in str(propres.get(cle) or ""):
+                raise ValueError("Colle la clé entière, sans les points.")
+        return super().enregistrer(propres) if propres else {}
+
 # Textes d'aide des réglages TMDB (repris des bulles « ? » d'avant).
 AIDE_CLE = ("Gratuite sur themoviedb.org (Paramètres → API, clé « API Key (v3 auth) ») : elle remplit "
             "les fiches, la recherche et les suggestions. Visible des admins seulement.")
@@ -63,8 +85,8 @@ def creer(app, cfg) -> Kit:
     # Même compteur « Déconnecter Claude » qu'avant (réglé dans config.py, dossier de données).
     os.environ.setdefault("PASSERELLE_MCP_FICHIER", str(Path(cfg["data_dir"]) / "mcp-oauth.json"))
 
-    kit = Kit(app, id="cine", nom="Ciné", donnees=Path(cfg["data_dir"]) / "kit", identite="plusieurs",
-              nouveautes="../nouveautes.json", icones="static/icones")
+    kit = KitCine(app, id="cine", nom="Ciné", donnees=Path(cfg["data_dir"]) / "kit", identite="plusieurs",
+                  nouveautes="../nouveautes.json", icones="static/icones")
 
     _menus(kit)
     _sections(kit)

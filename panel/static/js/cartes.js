@@ -321,12 +321,25 @@ const MaBiblio = {
   titres: null,
   _p: null,
   _perimee: false,
+  _sig: null,
   charger({ forcer = false } = {}) {
     if (this._p && !forcer && !this._perimee) return this._p;
     this._perimee = false;
-    const p = api("/api/library?tri=ajout").then(({ titres }) => {
+    // La dernière connue de l'appareil se montre tout de suite. Le serveur la
+    // confirme en une ligne (« pareil »), ou envoie la nouvelle.
+    const garde = this.titres ? null : cacheGet("biblio");
+    if (garde && Array.isArray(garde.titres)) {
+      this._sig = garde.sig;
+      this.titres = garde.titres.map((it) => TITRES.get(cleDe(normTitre(it))) || retenir(it));
+      majPastilleBiblio();
+    }
+    const p = api(`/api/library?tri=ajout${this._sig ? `&si=${this._sig}` : ""}`).then(({ titres, sig, pareil }) => {
       if (this._p !== p) return this.titres;          // une lecture plus récente a pris la main
-      this.titres = (titres || []).map(retenir);
+      if (!pareil) cacheSet("biblio", { sig, titres });
+      this._sig = sig;
+      if (pareil) titres = garde && garde.titres;     // sans copie sous la main : l'écran est déjà à jour
+      if (!titres) return this.titres;
+      this.titres = titres.map(retenir);
       // Les affiches venues de TMDB (accueil en cache…) prennent le même état.
       for (const t of this.titres) {
         const e = t.tmdb_id && TITRES.get(cleDe({ ...t, lid: null }));

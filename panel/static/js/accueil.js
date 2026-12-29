@@ -175,7 +175,7 @@ function htmlReprendre(t) {
         <p class="res-ep">${ligne}</p>
         ${t.total_ep ? `<div class="barre"><div class="pg"><i style="width:${pct}%"></i></div><span>${nb(t.vus_ep || 0)} / ${nb(t.total_ep)}</span></div>` : ""}
         <div class="bt">${bouton}
-          <button type="button" class="btn" data-res="episodes">${ic("list", "s18")}Épisodes</button></div>
+          <button type="button" class="btn" data-res="episodes" aria-label="Épisodes de ${esc(t.titre)}">${ic("list", "s18")}<span class="si-large">Épisodes</span></button></div>
       </div>
     </div>
   </article>`;

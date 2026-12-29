@@ -3,6 +3,8 @@
 Un thread tourne en arrière-plan et, à intervalle régulier :
 - resynchronise les épisodes des séries suivies, de TOUS les comptes (nouvelle
   saison, dates des épisodes à venir) ;
+- relit quelques fiches chez TMDB (plateformes, note, date de sortie) :
+  ``services/fraicheur`` ;
 - si le module BotPanel est allumé (dans le hub), notifie les **nouveaux
   épisodes** diffusés depuis la dernière vérification et les **alertes de
   sortie** (film au cinéma / dispo en streaming, film d'une personne suivie). Seulement pour les comptes
@@ -25,7 +27,7 @@ from datetime import date, timedelta
 import db
 import passerelle
 from context import get_tmdb
-from services import notifications, personnes, sync
+from services import fraicheur, notifications, personnes, sync
 from tmdb import TMDBError
 
 log = logging.getLogger("cinetheque.scheduler")
@@ -79,6 +81,9 @@ def run_checks():
     notifier = notifications.actif()
     admins = passerelle.admins() if notifier else set()
     _check_episodes(notifier and bool(admins), admins)
+    tmdb = get_tmdb()
+    tmdb.cache = False
+    fraicheur.cycle(tmdb)
     if notifier and admins:
         _check_alertes(admins)
         _check_personnes(admins)

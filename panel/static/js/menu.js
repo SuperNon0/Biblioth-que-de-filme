@@ -37,7 +37,7 @@ async function assurerDansBiblio(t, statut = "a_voir") {
    patiente (au plus ~20 s) avant de marquer un épisode précis. */
 async function attendreEpisodes(lid) {
   for (let i = 0; i < 20; i++) {
-    const d = await api(`/api/title/${lid}`);
+    const d = await api(`/api/title/${lid}?leger=1`);
     if (!d.sync_pending && (d.saisons || []).length) return d;
     await new Promise((r) => setTimeout(r, i < 4 ? 500 : 1000));
   }
@@ -116,17 +116,16 @@ const Actions = {
 
   /* Alerte de sortie au cinéma (A5, D3) : un toucher la pose, un second la retire. */
   async alerte(t) {
-    let r;
-    if (t.alerte && t.lid) {
-      r = await api(`/api/alerts/${t.lid}?etat=fiche`, { method: "DELETE" });
-      t.alerte = false;
-      toast("Alerte retirée");
-    } else {
-      r = await api("/api/alerts?etat=fiche", { method: "POST", body: { tmdb_id: t.tmdb_id, type: "film", canal: "cine" } });
-      t.alerte = true;
-      t.lid = r.id || t.lid;
-      toast("Alerte posée : tu seras prévenu le jour de la sortie");
-    }
+    const posee = !!(t.alerte && t.lid);
+    const r = posee ? await api(`/api/alerts/${t.lid}?etat=fiche`, { method: "DELETE" })
+      : await api("/api/alerts?etat=fiche", { method: "POST", body: { tmdb_id: t.tmdb_id, type: "film", canal: "cine" } });
+    t.lid = r.id || t.lid;
+    t.alerte = !posee;
+    const lid = t.lid;
+    toast(posee ? "Alerte retirée" : "Alerte posée : tu seras prévenu le jour de la sortie", { annuler: async () => {
+      t.alerte = posee;
+      try { await defaire(r.annuler, t, lid); } catch (e) { t.alerte = !posee; throw e; }
+    } });
     await actualiserTitre(t, { etat: r.etat });
     return true;
   },
@@ -275,7 +274,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
         poserEtat(t, titre);
         liste = titre.plateformes || [];
       } else if (t.tmdb_id) {
-        liste = (await api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}`, { signal: ctrl.signal })).plateformes || [];
+        liste = (await api(`/api/preview?tmdb_id=${t.tmdb_id}&type=${t.type}&leger=1`, { signal: ctrl.signal })).plateformes || [];
       }
       plats = plateformesTriees(liste);
     } catch (e) {
@@ -383,42 +382,51 @@ function ouvrirPop(t, { x, y, ancre = null, depuis = null } = {}) {
 }
 
 /* ------------------------------------------- ajouter à une liste (L2) */
+/* Un titre pas encore dans ma bibliothèque n'y entre qu'à la première liste
+   cochée (ouvrir cette feuille « pour voir » l'ajoutait). */
 async function choisirListes(t) {
-  let lid;
-  try {
-    const ajoute = !t.lid;
-    lid = await assurerDansBiblio(t);
-    if (ajoute) { toast("Ajouté à ta bibliothèque (à voir)"); actualiserTitre(t).catch(() => {}); }
-  } catch (e) { toastErr(e); return; }
   const f = feuille({ titre: "Ajouter à une liste", html: squeletteLignes(3) });
   const rendre = async () => {
     try {
-      const { listes } = await api(`/api/lists?titre_id=${lid}`);
+      const { listes } = await api(`/api/lists${t.lid ? `?titre_id=${t.lid}` : ""}`);
       if (f.ferme) return;
-      f.corps.innerHTML = `<p class="muted petit" style="margin-bottom:6px">${esc(t.titre)}</p>
-        <div class="cases">${listes.map((l) => `<label class="case">
+      majHtml(f.corps, `<p class="muted petit" style="margin-bottom:6px">${esc(t.titre)}${t.lid ? "" : " · pas encore dans ta bibliothèque, une liste l'y ajoute"}</p>
+        <div class="cases">${listes.map((l) => `<label class="case" data-cle="l${l.id}">
           <input type="checkbox" data-liste="${l.id}" data-nom="${esc(l.nom)}"${l.systeme ? ` data-sys="${esc(l.systeme)}"` : ""}${l.contient ? " checked" : ""}>
           <span class="ck sq">${ic("check", "s16")}</span>
           <span class="tx"><b>${esc(l.nom)}</b><span>${pluriel(l.nb, "titre")}${l.systeme === "a_voir" ? " · suit le statut « à voir »" : l.systeme === "favoris" ? " · suit le cœur" : l.ordonnee ? " · dans l'ordre" : ""}</span></span>
         </label>`).join("")}</div>
-        <form class="ligne" data-nouvelle>
+        <form class="ligne" data-nouvelle data-cle="nouvelle">
           <input class="input" name="nom" placeholder="Nouvelle liste" autocomplete="off" aria-label="Nom de la nouvelle liste" maxlength="80">
           <button class="btn pri" type="submit">${ic("plus", "s18")}Créer</button>
-        </form>`;
+        </form>`);
     } catch (e) { f.corps.innerHTML = erreurHtml(e); }
   };
   await rendre();
+  /* Range le titre (ajouté d'abord s'il le faut) ; « Annuler » défait tout. */
+  const ranger = async (id, sys = "") => {
+    const ajout = t.lid ? null : await ajouterTitre(t, "a_voir");
+    if (ajout) await actualiserTitre(Object.assign(t, { lid: ajout.id }), { etat: ajout.etat });
+    // Ajouté « à voir » : il est déjà dans cette liste-là.
+    const r = ajout && sys === "a_voir" ? {} : await api(`/api/lists/${id}/items`, { method: "POST", body: { titre_id: t.lid } });
+    return ajout ? ajout.annuler : r.annuler;
+  };
+  const defaireListe = (jeton, id) => jeton && (async () => {
+    await defaire(jeton, t);
+    signaler("listes", { id: Number(id) });
+    if (!f.ferme) rendre();
+  });
   f.el.addEventListener("change", async (e) => {
     const c = e.target.closest("input[data-liste]");
     if (!c) return;
-    const on = c.checked, id = c.dataset.liste, nom = c.dataset.nom;
+    const on = c.checked, id = c.dataset.liste, nom = c.dataset.nom, sys = c.dataset.sys;
     c.disabled = true;
     try {
-      if (on) await api(`/api/lists/${id}/items`, { method: "POST", body: { titre_id: lid } });
-      else await api(`/api/lists/${id}/items/${lid}`, { method: "DELETE" });
-      toast(on ? `Ajouté à « ${nom} »` : `Retiré de « ${nom} »`);
+      const jeton = on ? await ranger(id, sys)
+        : (await api(`/api/lists/${id}/items/${t.lid}`, { method: "DELETE" })).annuler;
+      toast(on ? `Ajouté à « ${nom} »` : `Retiré de « ${nom} »`, { annuler: defaireListe(jeton, id) });
       signaler("listes", { id: Number(id) });
-      if (c.dataset.sys) actualiserTitre(t).catch(() => {});  // « Favoris » suit le cœur
+      if (sys) actualiserTitre(t).catch(() => {});  // « Favoris » suit le cœur
     } catch (err) { c.checked = !on; toastErr(err); }
     finally { c.disabled = false; }
   });
@@ -431,9 +439,10 @@ async function choisirListes(t) {
     await occupe(form.querySelector("button"), async () => {
       try {
         const r = await api("/api/lists", { method: "POST", body: { nom } });
-        await api(`/api/lists/${r.id}/items`, { method: "POST", body: { titre_id: lid } });
+        await ranger(r.id);
         toast(`Liste « ${nom} » créée avec ce titre`);
         signaler("listes", { id: r.id });
+        form.reset();
         await rendre();
       } catch (err) { toastErr(err); }
     });
@@ -455,7 +464,10 @@ document.addEventListener("click", (e) => {
   if (!t) return;
   e.preventDefault();
   const cloche = e.target.closest("[data-cloche]");
-  if (cloche) { agir(t, "alerte", cloche); return; }
+  if (cloche) {
+    agir(t, "alerte", cloche).then((ok) => { if (ok && t.alerte) animer("sonner", $(".po-cloche svg", po)); });
+    return;
+  }
   const more = e.target.closest("[data-more]");
   if (more) { ouvrirPop(t, { ancre: more, depuis: po }); return; }
   activerTitre(t, po);

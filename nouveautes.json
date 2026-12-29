@@ -1,5 +1,28 @@
 [
   {
+    "version": "31.5.0",
+    "date": "2026-12-27",
+    "titre": "Plus rapide, et des fiches toujours à jour",
+    "points": [
+      "Les pages s'ouvrent plus vite : la Bibliothèque et le Profil montrent tout de suite ce que ton appareil connaît déjà, et ne redemandent que ce qui a changé.",
+      "Tes titres se tiennent à jour tout seuls : plateformes, note, durée, résumé, date de sortie. Un film trouvé sans plateforme le jour de l'ajout les reçoit dès qu'elles existent.",
+      "Ajouter un titre ou poser une alerte est immédiat : l'affiche se télécharge derrière.",
+      "Les résumés d'épisodes arrivent quand tu en déplies un : une longue série s'ouvre avec quatre fois moins de données.",
+      "« Annuler » partout : poser ou retirer une alerte, cocher ou décocher une liste, retirer un titre d'une liste.",
+      "Le cœur et la cloche s'animent quand tu les touches."
+    ],
+    "corrections": [
+      "Un épisode ou un film décoché ne traîne plus dans le journal : sa ligne part avec lui, et revient si tu annules.",
+      "Ouvrir « Ajouter à une liste » n'ajoute plus le titre à ta bibliothèque tant que tu n'as rien coché.",
+      "Chercher « elite » trouve « Élite », et le tri par titre range les accents à leur place.",
+      "Un titre sans note chez TMDB ne bloque plus l'Accueil ni Découvrir.",
+      "TMDB débordé ou en panne : Ciné réessaie, puis montre la dernière réponse connue au lieu d'une erreur.",
+      "Importer une liste quand TMDB ne répond pas ne laisse plus de liste vide.",
+      "La clé TMDB enregistrée n'est plus renvoyée à l'écran des Paramètres.",
+      "Un épisode annoncé sans date affiche « sans date », et le Profil ne saute plus pendant qu'il se remplit."
+    ]
+  },
+  {
     "version": "31.4.0",
     "date": "2026-12-25",
     "titre": "Swipe dans ta bibliothèque",

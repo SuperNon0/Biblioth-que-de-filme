@@ -157,18 +157,15 @@ function htmlLigneOrdre(t, i, suivant, perso) {
 
 /* Retirer un titre d'une liste perso, avec « Annuler » (remis à sa place). */
 async function retirerDeListe(D, t) {
-  const ordre = D.items.map((x) => x.lid);
+  let r;
   try {
-    await api(`/api/lists/${D.id}/items/${t.lid}`, { method: "DELETE" });
+    r = await api(`/api/lists/${D.id}/items/${t.lid}`, { method: "DELETE" });
   } catch (e) { toastErr(e); return; }
   D.items = D.items.filter((x) => x !== t);
   if (Listes.detail === D) rendreDetail(D);
   signaler("listes", { id: D.id });
   toast(`Retiré de « ${D.liste.nom} »`, {
-    annuler: async () => {
-      await api(`/api/lists/${D.id}/items`, { method: "POST", body: { titre_id: t.lid } });
-      if (D.liste.ordonnee) await api(`/api/lists/${D.id}/ordre`, { method: "PUT", body: { titres: ordre } });
-    },
+    annuler: r.annuler,
     apres: () => { signaler("listes", { id: D.id }); if (Listes.detail === D) chargerDetail(D, { calme: true }); },
   });
 }

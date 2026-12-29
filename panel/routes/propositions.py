@@ -10,7 +10,7 @@ import db
 import genres as genres_fr
 from context import get_tmdb
 from routes.discover import POOL, _bases_perso, _discover_mes_plateformes
-from routes.library import annotate_cards, carte_cols
+from routes.library import annotate_cards, carte_cols, sans_resumes
 from services import propositions
 from services.donnees import image_sure
 from tmdb import TMDBError
@@ -132,7 +132,7 @@ def swipe():
             break
     if not out and erreur:
         return jsonify(error=str(erreur)), 502
-    return jsonify(results=out[:PAR_LOT * 2])
+    return jsonify(results=sans_resumes(out[:PAR_LOT * 2]))
 
 
 # --------------------------------------------- « Et maintenant ? » (série finie)
@@ -174,4 +174,4 @@ def et_maintenant(titre_id):
             nouvelles.append(it)
     # Deux « voisines » au plus : il reste une place pour une vraie ressemblance.
     choix = (proches + voisines[:2] + nouvelles + voisines[2:])[:3]
-    return jsonify(titre=t["titre"], results=choix)
+    return jsonify(titre=t["titre"], results=sans_resumes(choix))

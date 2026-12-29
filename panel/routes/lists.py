@@ -11,7 +11,7 @@ from flask import Blueprint, jsonify, request
 import auth
 import db
 from context import get_tmdb
-from services import presets, sync, undo
+from services import memo, presets, sync, undo
 from tmdb import TMDBError
 
 bp = Blueprint("lists", __name__, url_prefix="/api")
@@ -31,31 +31,39 @@ def _import_items(nom, entrees, ordonnee=False):
 
     Chaque titre est récupéré depuis TMDB (validé) puis ajouté à la biblio en
     « à voir ». Les fiches sont demandées en parallèle (une liste Marvel prenait
-    ~12 s), et les épisodes des séries se remplissent en arrière-plan.
-    Renvoie (liste_id, nombre ajouté).
+    ~12 s), et les épisodes des séries se remplissent en arrière-plan. Rien n'est
+    créé si TMDB ne donne aucun titre. Renvoie (liste_id ou None, nombre ajouté).
     """
     from routes.discover import POOL
     from routes.library import _sync_episodes_bg
     cid = auth.compte_courant_id()
-    liste_id = db.run("INSERT INTO listes (compte_id, nom, cree, ordonnee) VALUES (?, ?, ?, ?)",
-                      (cid, nom, int(time.time()), 1 if ordonnee else 0))
     tmdb = get_tmdb()
     futures = [POOL.submit(_fiche, tmdb, e) for e in entrees]
-    ajoutes = 0
+    fiches = []
     for rang, fut in enumerate(futures):
         try:
-            detail = fut.result()
+            fiches.append((rang, fut.result()))
         except (TMDBError, KeyError, TypeError, ValueError):
             continue
-        titre_id = sync.upsert_titre(detail, "a_voir", cid)
-        db.run("INSERT OR IGNORE INTO liste_items (liste_id, titre_id, rang, ajoute) "
-               "VALUES (?,?,?,?)", (liste_id, titre_id, rang, int(time.time())))
-        if detail["type"] == "serie" and not db.q1(
-                "SELECT 1 FROM episodes WHERE titre_id = ? LIMIT 1", (titre_id,)):
-            _sync_episodes_bg(tmdb, titre_id, detail["tmdb_id"],
-                              detail.get("saisons", []), "a_voir")
-        ajoutes += 1
-    return liste_id, ajoutes
+    if not fiches:
+        return None, 0
+    now, series = int(time.time()), []
+    with db.ensemble():
+        liste_id = db.run("INSERT INTO listes (compte_id, nom, cree, ordonnee) VALUES (?, ?, ?, ?)",
+                          (cid, nom, now, 1 if ordonnee else 0))
+        for rang, detail in fiches:
+            titre_id = sync.upsert_titre(detail, "a_voir", cid)
+            db.run("INSERT OR IGNORE INTO liste_items (liste_id, titre_id, rang, ajoute) "
+                   "VALUES (?,?,?,?)", (liste_id, titre_id, rang, now))
+            if detail["type"] == "serie" and not db.q1(
+                    "SELECT 1 FROM episodes WHERE titre_id = ? LIMIT 1", (titre_id,)):
+                series.append((titre_id, detail))
+    for titre_id, detail in series:
+        _sync_episodes_bg(tmdb, titre_id, detail["tmdb_id"], detail.get("saisons", []), "a_voir")
+    return liste_id, len(fiches)
+
+
+_IMPORT_VIDE = "TMDB n'a donné aucun de ces titres : la liste n'est pas créée. Réessaie dans un instant."
 
 
 # Listes système : en plus des titres ajoutés à la main, elles reprennent
@@ -91,6 +99,7 @@ def _liste(row):
 
 @bp.get("/lists")
 @auth.login_required
+@memo.lecture
 def lists():
     db.ensure_system_lists(auth.compte_courant_id())  # « À voir »/« Favoris » du compte
     rows = db.q("SELECT * FROM listes WHERE compte_id = ? "
@@ -109,7 +118,7 @@ def lists():
         for liste in listes:
             liste["contient"] = bool(t) and (liste["id"] in dedans
                                              or regle.get(liste["systeme"], False))
-    return jsonify(listes=listes)
+    return {"listes": listes}
 
 
 @bp.patch("/lists/<int:liste_id>")
@@ -202,11 +211,12 @@ def add_item(liste_id):
     liste = liste_du_compte(liste_id)
     if not liste:
         return jsonify(error="Liste introuvable."), 404
-    if not db.q1("SELECT id FROM titres WHERE id = ? AND compte_id = ?", (titre_id, cid)):
+    if not _du_compte(titre_id, cid):
         return jsonify(error="Titre introuvable."), 404
+    lot = undo.Lot()
     with db.ensemble():
-        ranger(liste, titre_id)
-    return jsonify(ok=True)
+        ranger(liste, titre_id, lot)
+    return jsonify(ok=True, annuler=undo.enregistrer(lot, cid))
 
 
 def liste_du_compte(liste_id):
@@ -241,6 +251,11 @@ def remove_item(liste_id, titre_id):
                   (liste_id, cid))
     if not liste:
         return jsonify(error="Liste introuvable."), 404
+    lot = undo.Lot()
+    lot.supprime("liste_items", db.q("SELECT * FROM liste_items WHERE liste_id = ? AND titre_id = ?",
+                                     (liste_id, titre_id)))
+    if liste["systeme"] == "favoris" and _du_compte(titre_id, cid):
+        lot.colonnes("titres", titre_id, ["favori"])
     retires = db.run_n("DELETE FROM liste_items WHERE liste_id = ? AND titre_id = ?",
                        (liste_id, titre_id))
     if liste["systeme"] == "favoris":
@@ -255,7 +270,11 @@ def remove_item(liste_id, titre_id):
                              "retirer de cette liste."), 400
     if not retires:
         return jsonify(error="Ce titre n'est pas dans cette liste."), 404
-    return jsonify(ok=True)
+    return jsonify(ok=True, annuler=undo.enregistrer(lot, cid))
+
+
+def _du_compte(titre_id, cid):
+    return db.q1("SELECT id FROM titres WHERE id = ? AND compte_id = ?", (titre_id, cid))
 
 
 @bp.post("/lists/import")
@@ -271,6 +290,8 @@ def import_list():
         return jsonify(error=f"{IMPORT_MAX} titres maximum par import."), 400
     entrees = [e for e in entrees if isinstance(e, dict)]
     liste_id, ajoutes = _import_items(nom, entrees)
+    if not liste_id:
+        return jsonify(error=_IMPORT_VIDE), 502
     return jsonify(ok=True, id=liste_id, ajoutes=ajoutes)
 
 
@@ -291,4 +312,6 @@ def import_preset():
         return jsonify(error="Liste prête inconnue."), 404
     # Les listes prêtes sont des sagas : elles se regardent dans l'ordre.
     liste_id, ajoutes = _import_items(preset["nom"], preset["items"], ordonnee=True)
+    if not liste_id:
+        return jsonify(error=_IMPORT_VIDE), 502
     return jsonify(ok=True, id=liste_id, ajoutes=ajoutes)

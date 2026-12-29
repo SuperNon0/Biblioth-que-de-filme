@@ -269,9 +269,10 @@ function changerBib() {
 }
 
 async function chargerBib({ forcer = false } = {}) {
-  if (!MaBiblio.titres) rendreBib();
+  const avant = MaBiblio.titres, lecture = MaBiblio.charger({ forcer });
+  if (!avant) rendreBib();           // la dernière connue de l'appareil, sinon un squelette
   try {
-    await MaBiblio.charger({ forcer });
+    await lecture;
     rendreBib({ garder: true });
   } catch (e) {
     if (!MaBiblio.titres) $("#bib-contenu").innerHTML = erreurHtml(e);

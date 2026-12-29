@@ -169,7 +169,11 @@ def lister_bibliotheque(args):
 
 
 def voir_titre(args):
-    data = _ok("GET", f"/api/title/{int(args['titre_id'])}")
+    # Sans le détail des épisodes, leurs résumés ne servent pas ; « frais » : une
+    # fiche trop vieille est relue chez TMDB avant la réponse.
+    data = _ok("GET", f"/api/title/{int(args['titre_id'])}",
+               {"frais": "1", **({} if args.get("episodes") else {"leger": "1"})})
+    data.pop("a_relire", None)
     t = data.get("titre", {})
     t["casting"] = (t.get("casting") or [])[:CASTING_MAX]
     t.pop("equipe", None)

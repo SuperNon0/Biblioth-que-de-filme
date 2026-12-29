@@ -26,6 +26,9 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - `style.css` ne garde que ce qui est propre à Ciné (affiches, fiche, rangées) et
   ses jetons (`--cols`, `--po-*`, `--img-voile*`, `--coeur`, `--sh-*`). Tout le
   reste vient d'`encre.css` : réutiliser ses classes et composants.
+- **Animations** : celles du hub seulement, par `animer("gonfler", …)` (`js/commun.js`), qui ne fait
+  rien si le bloc manque. Jamais de `@keyframes` ni d'`.animate()` nouveaux ici : une animation
+  qui manque se demande au hub (`passerelle/docs/animations.md` du dépôt SuperNon0/site).
 - **Pas de vert** (« vu » = l'accent), **pas d'effet verre** (barres opaques),
   **un seul flou** (le fond de la fiche, `.fi-hero .fond`), explications dans des
   bulles « ? » (`.q`), **un bouton principal au plus** par écran.
@@ -75,13 +78,15 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - `auth.py` — compte par e-mail, appels internes des outils MCP, impersonation,
   `compte_courant_id()`, décorateurs.
 - `db.py` — SQLite par thread ; schéma, migrations, `audit()`.
-- `tmdb.py` — client de l'API TMDB.
+- `tmdb.py` — client de l'API TMDB (réessaie sur 429 et 5xx, sert la dernière réponse connue si
+  TMDB est en panne). Lit par `reseau.py` : une connexion gardée ouverte par fil d'exécution.
 - `routes/` — `pages`, `accounts_routes` (Personnes + impersonation),
   `library`, `titles`, `discover`, `lists`, `alerts`, `people`, `stats`,
   `prefs`, `settings`, `propositions` (Swipe, titres écartés, « Et maintenant ? »).
 - `services/` — `posters`, `sync` (upsert par compte), `statistics`,
   `propositions` (ce qu'on ne propose plus, paquet de Swipe), `personnes`
-  (personnes suivies et leurs sorties), `donnees` (export / import du kit), `notifications` (déclarées au kit),
+  (personnes suivies et leurs sorties), `memo` (réponses gardées), `fraicheur`
+  (fiches tenues à jour), `donnees` (export / import du kit), `notifications` (déclarées au kit),
   `scheduler` (toutes les 6 h), `mcp_tools` (outils `@kit.outil` = routes
   /api/* rejouées en interne), `presets`, `undo`.
 - `static/` — `style.css`, `js/` (scripts classiques sans compilation, portée
@@ -96,7 +101,8 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - `tests/` — essais pytest (outils MCP, export/import, notifications,
   cloisonnement, garde d'identité, anti-CSRF ; `test_fluidite.py` : écritures
   groupées, état joint, « Annuler », sélection multiple, journal, compression ;
-  `test_choix.py` : rangement, suite, Swipe, écartés, personnes suivies).
+  `test_choix.py` : rangement, suite, Swipe, écartés, personnes suivies ;
+  `test_optimisation.py` : client TMDB, réponses gardées, fiches relues, journal, « Annuler », clé masquée).
 
 ## Conventions
 
@@ -145,6 +151,18 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   titre) et joignent `etat` à leur réponse (`titles.etat_titre`), « Annuler »
   compris (`titre_id`). Le front passe `etat` à `actualiserTitre()`, sans rien
   relire. `ct:titre` porte `{titre, etat, classement, retire}`.
+- **Réponses gardées** : `@memo.lecture` (`services/memo.py`) sur une route de lecture qui rend un
+  `dict` ne dépendant que de la base et du jour : la réponse, déjà compressée, sert jusqu'à la prochaine
+  écriture (`db.version()`). Elle porte `sig` ; redemandée avec `?si=<sig>`, une ligne suffit si rien n'a
+  changé. Écrire sans passer par `db.run` ou `db.ensemble` oblige à appeler `db.change()`.
+- **N'envoyer que ce que l'écran montre** : `/api/title/<id>?leger=1` (sans les résumés d'épisodes ;
+  `/resumes?saison=` les donne quand on en déplie un), `/api/preview?…&leger=1` (menu, Swipe),
+  `sans_resumes()` sur les affiches de propositions. Les outils de Claude gardent tout.
+- **Fiches tenues à jour** (`services/fraicheur.py`) : TMDB est relu à l'ouverture d'une fiche ancienne
+  (`a_relire`, puis `POST /api/title/<id>/rafraichir`) et par petits lots toutes les 6 h. Ne touche
+  jamais au statut, au cœur, aux épisodes vus ni aux dates de visionnage.
+- **Affiches** : `posters.plus_tard()` les télécharge en arrière-plan ; aucune écriture ne les attend.
+- **Journal** : retirer un visionnage retire aussi sa ligne du journal (`_oublier`), « Annuler » la remet.
 - **Écritures groupées** : `with db.ensemble():` autour de plusieurs `db.run`
   (un seul enregistrement sur le disque, tout ou rien). Jamais d'appel réseau
   dedans. Sélection multiple : `POST /api/library/lot`.
@@ -152,7 +170,8 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
 - Épisode « diffusé » : date ≤ aujourd'hui (fuseau `timezone`), ou sans date
   mais suivi d'un épisode diffusé — `sync.flag_diffuses()` / `sync.ep_diffuse_sql()`.
   Les marquages groupés et la progression ne comptent que ceux-là.
-- Secrets (`.env`, config.json, la base, `data/`) jamais committés.
+- Secrets (`.env`, config.json, la base, `data/`) jamais committés. Un réglage secret est déclaré dans
+  `KitCine.SECRETS` (`passerelle.py`) : il ne ressort jamais, l'écran reçoit un masque.
 - Liens CSS/JS : `asset('…')` dans les gabarits (`?v=<empreinte du contenu>`).
 
 ## Vérifications avant commit

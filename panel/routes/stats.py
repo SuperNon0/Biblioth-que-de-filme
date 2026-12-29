@@ -5,15 +5,16 @@ from flask import Blueprint, jsonify, request
 
 import auth
 import db
-from services import statistics, undo
+from services import memo, statistics, undo
 
 bp = Blueprint("stats", __name__, url_prefix="/api")
 
 
 @bp.get("/stats")
 @auth.login_required
+@memo.lecture
 def stats():
-    return jsonify(statistics.resume(auth.compte_courant_id()))
+    return statistics.resume(auth.compte_courant_id())
 
 
 @bp.get("/journal")
