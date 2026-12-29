@@ -130,7 +130,7 @@ async function proposerSuite(t, avant, fait = {}) {
   const semblables = !results.length ? "" : `<p class="muted petit plu-t">${finie ? "" : `Tu es à jour dans « ${esc(t.titre)} ». `}${results.length > 1 ? "Ces séries lui ressemblent." : "Cette série lui ressemble."}</p>
       <div class="grille ens-g">${htmlCartes(results)}</div>`;
   const f = feuille({
-    titre: finie ? `Tu as fini « ${esc(t.titre)} »` : "Et maintenant ?", classe: "ensuite",
+    titre: finie ? `Tu as fini «&nbsp;${esc(t.titre)}&nbsp;»` : "Et maintenant ?", classe: "ensuite",
     html: `${finie ? `<div class="fin-s"><b data-nombre>${esc(temps.texte || "")}</b><span>avec eux, en ${pluriel(temps.episodes || 0, "épisode")}</span></div>
         ${results.length ? `<h3 class="fi-h3">Et maintenant ?</h3>` : ""}` : ""}
       ${semblables}
