@@ -1,5 +1,20 @@
 [
   {
+    "version": "31.6.0",
+    "date": "2026-12-29",
+    "titre": "Reste assis, et l'affiche qui s'envole",
+    "points": [
+      "« Reste assis » : la fiche d'un film dit s'il y a une scène pendant ou après le générique. L'information vient des bénévoles de TMDB ; quand elle manque, Ciné n'affiche rien.",
+      "Profil : « Tes acteurs » et « Tes réalisateurs », ceux que tu as le plus vus. Touche un nom pour voir ses titres que tu n'as pas encore vus.",
+      "L'affiche que tu touches vole jusqu'à sa place dans la fiche, et y retourne quand tu reviens.",
+      "Le dernier épisode d'une série terminée se fête : des confettis, et le temps que tu as passé avec elle."
+    ],
+    "corrections": [
+      "La page d'un acteur ne commence plus par les émissions où il était seulement invité.",
+      "Sur ordinateur, une bulle « ? » ouverte dans une fiche se ferme avec elle."
+    ]
+  },
+  {
     "version": "31.5.0",
     "date": "2026-12-27",
     "titre": "Plus rapide, et des fiches toujours à jour",

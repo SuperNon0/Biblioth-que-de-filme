@@ -253,7 +253,7 @@ document.addEventListener("click", (e) => {
   const p = e.target.closest("[data-pers]");
   if (!p || e.defaultPrevented || !Number(p.dataset.pers)) return;
   e.preventDefault();
-  ouvrirPersonne(Number(p.dataset.pers));
+  ouvrirPersonne(Number(p.dataset.pers), { reste: "reste" in p.dataset });
 });
 
 /* ------------------------------------------------------------ squelettes */

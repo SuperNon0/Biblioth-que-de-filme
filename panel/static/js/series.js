@@ -109,27 +109,35 @@ function ouvrirPlusieurs(t) {
 }
 
 /* ----------------------------------- « Tu as fini Suits. Et maintenant ? » */
-/* Après le dernier épisode d'une série terminée : trois séries qui lui
-   ressemblent, d'abord celles de « À voir plus tard ». Rien pour une série qui
-   continue (un épisode est annoncé) : elle reviendra dans « Reprendre ». */
+/* Après le dernier épisode : trois séries qui lui ressemblent, d'abord celles de
+   « À voir plus tard ». Rien pour une série qui continue (un épisode est annoncé) :
+   elle reviendra dans « Reprendre ».
+   Vraiment terminée (TMDB : plus de tournage), elle se fête : confettis du hub et
+   temps passé avec elle. Sinon, on est seulement à jour. */
 /* fait = { dit, message, jeton } : le message de l'action et son « Annuler »
    passent dans la feuille, sinon ils couvriraient les affiches. */
 async function proposerSuite(t, avant, fait = {}) {
   if (t.type !== "serie" || !t.lid || t.statut !== "vu" || avant === "vu" || t.a_venir || t.prochaine_diffusion) return;
-  let results;
-  try { ({ results = [] } = await api(`/api/title/${t.lid}/et-maintenant`)); }
+  let r;
+  try { r = await api(`/api/title/${t.lid}/et-maintenant`); }
   catch (_) { return; }                 // une idée en plus, pas une action : pas d'erreur à montrer
-  if (!results.length) return;
+  const { results = [], finie = false, temps = {} } = r;
+  if (!results.length && !finie) return;
   // Le menu d'où vient l'action finit de se fermer ; un autre ouvert entre-temps passe avant.
   for (let i = 0; i < 6 && $(".feuille:not(.sort), .pop"); i++) await new Promise((r) => setTimeout(r, 150));
   if ($(".feuille:not(.sort), .pop") || t.statut !== "vu") return;
   if (fait.dit) fait.dit.fermer();
+  const semblables = !results.length ? "" : `<p class="muted petit plu-t">${finie ? "" : `Tu es à jour dans « ${esc(t.titre)} ». `}${results.length > 1 ? "Ces séries lui ressemblent." : "Cette série lui ressemble."}</p>
+      <div class="grille ens-g">${htmlCartes(results)}</div>`;
   const f = feuille({
-    titre: "Et maintenant ?", classe: "ensuite",
-    html: `<p class="muted petit plu-t">Tu as fini « ${esc(t.titre)} ». ${results.length > 1 ? "Ces séries lui ressemblent." : "Cette série lui ressemble."}</p>
-      <div class="grille ens-g">${htmlCartes(results)}</div>
+    titre: finie ? `Tu as fini «&nbsp;${esc(t.titre)}&nbsp;»` : "Et maintenant ?", classe: "ensuite",
+    html: `${finie ? `<div class="fin-s"><b data-nombre>${esc(temps.texte || "")}</b><span>avec eux, en ${pluriel(temps.episodes || 0, "épisode")}</span></div>
+        ${results.length ? `<h3 class="fi-h3">Et maintenant ?</h3>` : ""}` : ""}
+      ${semblables}
       ${fait.jeton ? `<div class="ens-d"><span class="muted petit">${esc(fait.message)}</span><button type="button" class="btn sm" data-defaire>${ic("undo", "s16")}Annuler</button></div>` : ""}`,
   });
+  // La feuille est montée : les confettis partent de son titre.
+  if (finie) setTimeout(() => { if (!f.ferme) animer("confettis", innerWidth / 2, f.el.getBoundingClientRect().top + 40); }, 260);
   f.el.addEventListener("click", (e) => {
     const d = e.target.closest("[data-defaire]");
     if (d) {

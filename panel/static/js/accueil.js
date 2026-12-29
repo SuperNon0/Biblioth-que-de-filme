@@ -223,7 +223,7 @@ $("#acc-reprendre")?.addEventListener("click", async (e) => {
     if (ok) vibrer();
     return;
   }
-  ouvrirFiche(t, { onglet: b.dataset.res === "episodes" ? "episodes" : null });
+  ouvrirFiche(t, { onglet: b.dataset.res === "episodes" ? "episodes" : null, depuis: res });
 });
 
 /* ----------------------------------------------------------- réglages */

@@ -19,7 +19,7 @@ function normFiche(d) {
     lid: t.id, tmdb_id: t.tmdb_id, type: t.type, titre: t.titre, annee: t.annee, date_sortie: t.date_sortie,
     duree: t.duree, resume: t.resume, genres: t.genres || [], note_tmdb: t.note_tmdb, fond: t.fond, affiche: t.affiche,
     bande_annonce: t.bande_annonce, plateformes: t.plateformes || [], casting: t.casting || [], equipe: t.equipe || [],
-    pays: t.pays, statut: t.statut, rangement: t.rangement || null, favori: !!t.favori, date_ajout: t.date_ajout, nb_saisons: t.nb_saisons,
+    pays: t.pays, generique: t.generique, statut: t.statut, rangement: t.rangement || null, favori: !!t.favori, date_ajout: t.date_ajout, nb_saisons: t.nb_saisons,
     manuel: !!t.ajout_manuel, visionnages: d.visionnages || [], saisons: d.saisons || [],
     prochain: d.prochain_episode || null, temps: d.temps || null, alerte: d.alerte || null,
     journal: d.journal || [], sync: !!d.sync_pending, vieille: !!d.a_relire, enBiblio: true,
@@ -45,7 +45,7 @@ function normApercu(d) {
     lid: null, tmdb_id: d.tmdb_id, type: d.type, titre: d.titre, annee: d.annee, date_sortie: d.date_sortie,
     duree: d.duree, resume: d.resume, genres: d.genres || [], note_tmdb: d.note_tmdb, fond: d.fond, affiche: d.affiche,
     bande_annonce: d.bande_annonce, plateformes: d.plateformes || [], casting: d.casting || [], equipe: d.equipe || [],
-    pays: d.pays, realisateur: d.realisateur, statut: null, favori: false, nb_saisons: d.nb_saisons, P: null,
+    pays: d.pays, generique: d.generique, realisateur: d.realisateur, statut: null, favori: false, nb_saisons: d.nb_saisons, P: null,
     nb_episodes: d.nb_episodes, visionnages: [], journal: [], temps: null, alerte: null, sync: false, enBiblio: false,
     saisons: (d.saisons || []).map((s) => ({ numero: s.numero, nom: s.nom, nb: s.nb_episodes || 0, episodes: null })),
     prochain: pe && pe.air_date ? { saison: pe.season_number, numero: pe.episode_number, nom: pe.name, date_diff: pe.air_date } : null,
@@ -141,7 +141,8 @@ document.addEventListener("ct:titre", (e) => {
 /* ------------------------------------------------------------ la fiche */
 /* dejaVu : ouverte depuis Swipe pour dire ce qui a déjà été vu ; les marquages
    n'ont alors pas de date (on ne sait plus quand) et le journal n'en parle pas. */
-function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
+/* depuis : la carte (ou la ligne) touchée, d'où l'affiche s'envole (envol.js). */
+function ouvrirFiche(source, { onglet = null, dejaVu: passe = false, depuis = null } = {}) {
   const t = source && TITRES.get(cleDe(source)) === source ? source : retenir(source || {});
   const el = document.createElement("div");
   el.className = "fiche";
@@ -156,13 +157,15 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
      marquages, pour écarter une lecture partie avant le dernier. */
   const V = { F: null, onglet, saisons: new Map(), deplies: new Set(), resumes: new Map(), relue: false, resume: false, extras: {}, charges: false,
     ctrl: new AbortController(), ferme: false, rendue: false, file: Promise.resolve(), attente: 0, tour: 0, avant: null, passe };
-  const avant = document.activeElement;
+  const avant = document.activeElement, envol = envolAffiche(el, depuis, t);
   document.body.append(el);
   const retirer = () => {
     if (V.ferme) return;
     V.ferme = true;
     V.ctrl.abort();
     document.removeEventListener("ct:titre", suivre);
+    envol.repartir();                       // la place de l'affiche se mesure avant que la fiche parte
+    Encre.fermerBulle?.();                  // un « ? » ouvert ici partirait sinon se poser en haut de l'écran
     el.classList.add("sort");
     setTimeout(() => el.remove(), 210);
     if (avant && avant.focus && document.contains(avant)) avant.focus({ preventScroll: true });
@@ -215,7 +218,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
     if (V.ferme || !r.titre || !V.F.enBiblio) return;
     const n = normFiche({ titre: r.titre });
     for (const c of ["titre", "annee", "date_sortie", "duree", "resume", "genres", "note_tmdb", "fond", "bande_annonce",
-      "plateformes", "casting", "equipe", "pays", "nb_saisons"]) V.F[c] = n[c];
+      "plateformes", "casting", "equipe", "pays", "generique", "nb_saisons"]) V.F[c] = n[c];
     for (const c of ["titre", "annee", "date_sortie", "duree", "note_tmdb", "fond"]) t[c] = n[c];
     rendre();
     await actualiserTitre(t, { etat: r.etat, par: V });
@@ -649,6 +652,7 @@ function ouvrirFiche(source, { onglet = null, dejaVu: passe = false } = {}) {
             <div class="sk ln" style="width:140px;margin-top:12px"></div></div></div></div>
       <div class="fi-corps">${squeletteLignes(4)}</div>`;
   }
+  envol.arriver();
   recharger();
   return { el, fermer };
 }
@@ -797,8 +801,22 @@ function htmlActions(F, t) {
 
 /* --- Infos (F5, F6) */
 const htmlExtra = (V, cle) => V.extras[cle] ? htmlRangee(V.extras[cle].titre, V.extras[cle].items) : "";
+/* « Reste assis » : une scène pendant ou après le générique. TMDB ne sait dire que
+   « oui » : sans information, rien ne s'affiche. */
+const SCENES = {
+  pendant: "Il y a une scène pendant le générique.",
+  apres: "Il y a une scène après le générique.",
+  deux: "Il y a une scène pendant le générique, et une autre tout à la fin.",
+};
+BULLES.generique = {
+  t: "Reste assis",
+  d: "Cette information est remplie par des bénévoles sur TMDB. Si une fiche ne dit rien, c'est qu'on ne sait pas : il y a peut-être une scène quand même.",
+};
+const htmlAssis = (F) => SCENES[F.generique] ? `<div class="assis">${ic("seat")}<div class="tx"><b>Reste assis
+    <button type="button" class="q" data-q="generique" aria-label="D'où vient cette information">?</button></b><span>${SCENES[F.generique]}</span></div></div>` : "";
+
 function htmlInfos(F, t, V) {
-  let h = "";
+  let h = htmlAssis(F);
   if (F.resume) {
     h += `<p class="resume${V.resume ? "" : " plie"}">${esc(F.resume)}</p><button type="button" class="lire" data-lire>${V.resume ? "Réduire" : "Lire la suite"}</button>`;
   } else h += `<p class="muted">Pas de résumé pour l'instant.</p>`;
@@ -1004,7 +1022,8 @@ function htmlEp(e, F, V) {
 }
 
 /* -------------------------------------------------------- une personne */
-function ouvrirPersonne(id) {
+/* reste : arrive sur les titres pas encore vus (depuis « Tes acteurs », Profil). */
+function ouvrirPersonne(id, { reste = false } = {}) {
   const el = document.createElement("div");
   el.className = "fiche perso";
   el.setAttribute("role", "dialog");
@@ -1019,6 +1038,8 @@ function ouvrirPersonne(id) {
     if (ferme) return;
     ferme = true;
     ctrl.abort();
+    document.removeEventListener("ct:titre", suivreTitres);
+    Encre.fermerBulle?.();
     el.classList.add("sort");
     setTimeout(() => el.remove(), 210);
     if (avant && avant.focus && document.contains(avant)) avant.focus({ preventScroll: true });
@@ -1038,7 +1059,22 @@ function ouvrirPersonne(id) {
     else if (!etait) toast(r.a_venir ? `Tu suis ${p.nom} : ${pluriel(r.a_venir, "film à venir", "films à venir")} dans Futur` : `Tu suis ${p.nom} : ses prochains films arriveront dans Futur`);
     else toast(notifier ? "Tu seras prévenu le jour de la sortie de ses films" : "Tu ne seras plus prévenu de ses sorties");
   };
+  /* Sa filmographie : tout, ou seulement ce qu'il me reste à voir. */
+  const htmlFilms = () => {
+    const films = p.films, aVoir = films.filter((t) => !dejaVu(t));
+    const choix = aVoir.length && aVoir.length < films.length;
+    const seg = (on, v, txt, n) => `<button type="button" data-reste="${v}" class="${on ? "on" : ""}" aria-pressed="${on ? "true" : "false"}">${txt} <span class="muted">${nb(n)}</span></button>`;
+    return `<h3 class="fi-h3">Filmographie${choix ? "" : `<span class="muted petit">${pluriel(films.length, "titre")}</span>`}</h3>
+      ${choix ? `<div class="seg perso-seg" role="group" aria-label="Quels titres montrer">${seg(reste, 1, "Pas encore vus", aVoir.length)}${seg(!reste, 0, "Tous", films.length)}</div>` : ""}
+      <div class="grille">${htmlCartes(choix && reste ? aVoir : films)}</div>`;
+  };
+  const rendreFilms = () => { if (p && !ferme) majHtml($(".perso-f", el), htmlFilms()); };
+  // Un titre marqué vu quitte « Pas encore vus » ; « Annuler » l'y remet.
+  const suivreTitres = (e) => { if (e.detail && (e.detail.lot || e.detail.classement)) rendreFilms(); };
+  document.addEventListener("ct:titre", suivreTitres);
   el.addEventListener("click", (e) => {
+    const br = e.target.closest("[data-reste]");
+    if (br) { reste = br.dataset.reste === "1"; rendreFilms(); return; }
     const bs = e.target.closest("[data-suivre], [data-prevenir]");
     if (bs && p) {
       occupe(bs, () => (bs.hasAttribute("data-suivre") ? suivre(!p.suivie, !!p.notifier) : suivre(true, !p.notifier)).catch(toastErr));
@@ -1055,6 +1091,7 @@ function ouvrirPersonne(id) {
     try {
       p = await api(`/api/person/${id}`, { signal: ctrl.signal });
       if (ferme) return;
+      p.films = (p.films || []).map(retenir);      // une fois : ensuite, ces objets suivent mes marquages
       el.setAttribute("aria-label", p.nom);
       const infos = [p.metier, p.naissance ? `Né(e) le ${fmtDate(p.naissance, { annee: true })}` : "", p.lieu].filter(Boolean);
       el.innerHTML = `${htmlBarreHaut({ titre: p.nom })}
@@ -1065,8 +1102,7 @@ function ouvrirPersonne(id) {
           ${infos.length ? `<div class="tags">${infos.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>` : ""}
           ${p.bio ? `<p class="resume plie" style="margin-top:14px">${esc(p.bio)}</p><button type="button" class="lire" data-lire>Lire la suite</button>` : ""}
           ${(p.a_venir || []).length ? `<h3 class="fi-h3">À venir</h3><div class="grille">${htmlCartes(p.a_venir, { cloche: true })}</div>` : ""}
-          <h3 class="fi-h3">Filmographie<span class="muted petit">${pluriel((p.films || []).length, "titre")}</span></h3>
-          <div class="grille">${htmlCartes(p.films || [])}</div>
+          <div class="perso-f">${htmlFilms()}</div>
         </div>`;
       const r = $(".resume", el), b = $("[data-lire]", el);
       if (r && b) b.hidden = r.scrollHeight <= r.clientHeight + 2;

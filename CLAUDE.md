@@ -91,7 +91,7 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   /api/* rejouées en interne), `presets`, `undo`.
 - `static/` — `style.css`, `js/` (scripts classiques sans compilation, portée
   globale partagée, chargés dans l'ordre : `commun`, `cartes`, `menu`,
-  `navigation`, `fiche`, `series`, `swipe`, `accueil`, `bibliotheque`, `decouvrir`, `futur`,
+  `navigation`, `envol`, `fiche`, `series`, `swipe`, `accueil`, `bibliotheque`, `decouvrir`, `futur`,
   `listes`, `profil`, `parametres`, `aide`, `demarrage` — tout démarrage dans
   `demarrage.js`), `icones/` (régénérées par `scripts/generer-icones.py`),
   `logo.svg`, `logo.png`.
@@ -132,6 +132,14 @@ Proxmox. Nom affiché : « Ciné » (le dépôt et le service gardent « cinethe
   Séries » et « Tout / Jamais vus / Déjà vus » (demandés par Noë). Dans `bib`,
   glisser n'écrit **rien** en base : la gauche garde « pour ce soir » (`Soir`,
   cache local, 12 heures), la droite passe au suivant.
+- **L'affiche devient la fiche** (`js/envol.js`) : `ouvrirFiche(t, { depuis: carte })` fait voler l'affiche
+  touchée jusqu'à la fiche, et l'y ramène à la fermeture, avec `Anim.deployer` du hub. Tout nouvel endroit
+  qui ouvre une fiche depuis une affiche passe `depuis`. Sans affiche visible au retour : fermeture simple.
+- **Scène après le générique** (`titres.generique` : `pendant`, `apres`, `deux`, `''` = rien de connu, vide =
+  jamais demandé, donc fiche à relire) : lue dans les mots-clés de TMDB, affichée par `htmlAssis()`. TMDB ne
+  dit jamais « aucune » : ne pas l'écrire.
+- **Fin d'une série** : la fête (confettis, temps passé) seulement quand TMDB dit la série terminée (`finie`
+  dans `/et-maintenant`) et au dernier épisode ; jamais pour un simple épisode, une saison ou un revisionnage.
 - **Connexion expirée** : le message est celui de l'interface commune
   (`Commun.connexion`), jamais un second de Ciné ; `api()` marque son erreur
   `connexion: true` et `toastErr` se tait.

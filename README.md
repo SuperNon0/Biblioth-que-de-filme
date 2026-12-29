@@ -23,7 +23,9 @@ sans compilation).
   (Abonnement / Achat / Location) ; tes plateformes (**Paramètres → Mes
   plateformes**) ressortent. Films : visionnages multiples. Séries : saisons
   dépliables, épisodes, marquage par épisode / saison / série, ou « j'en ai vu
-  5 hier soir » ; une idée de série à la fin de la dernière.
+  5 hier soir » ; une idée de série à la fin de la dernière, et une petite fête
+  quand la série est vraiment terminée. Films : **« Reste assis »** quand une scène
+  suit le générique.
 - **Interface** : charte commune **Encre** de la Passerelle (couleur et thème
   choisis une fois pour tous les sites), barre d'onglets sur téléphone, menu de
   gauche sur ordinateur, « Chercher un titre », menu rapide sur
@@ -34,7 +36,8 @@ sans compilation).
   bibliothèque, pour choisir quoi regarder ce soir.
 - **Découvrir** (« Pas intéressé », titres déjà vus cachés), **Futur** (agenda
   des sorties, alertes, films des acteurs et réalisateurs suivis), **Listes** (dont
-  listes « dans l'ordre »), **Profil** (temps total, statistiques, journal).
+  listes « dans l'ordre »), **Profil** (temps total, statistiques, acteurs
+  et réalisateurs les plus vus, journal).
 - **Plusieurs personnes** : chacune entre par Authentik et a sa bibliothèque,
   ses listes, ses épisodes vus, ses alertes. Un admin peut « voir en tant que »
   (Paramètres → Personnes).

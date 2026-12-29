@@ -149,7 +149,7 @@ class FauxTMDB:
         if isinstance(self.fiche.get("erreur"), Exception):
             raise self.fiche["erreur"]
         return {"tmdb_id": i, "type": "film", "titre": f"Film {i}", "annee": 2020, "date_sortie": "2020-05-01",
-                "resume": "Neuf", "genres": ["Drame"], "duree": 120, "affiche": None, "note_tmdb": 8.0,
+                "resume": "Neuf", "genres": ["Drame"], "duree": 120, "affiche": None, "note_tmdb": 8.0, "generique": "",
                 "plateformes": [{"nom": "Netflix", "logo": None, "mode": "Abonnement"}], "casting": [], **self.fiche}
 
     tv = movie
@@ -218,10 +218,10 @@ def test_cycle_les_a_voir_d_abord(app, base, vieux):
     from services import fraicheur
     import db
     with app.app_context():
-        db.run("UPDATE titres SET fiche_maj = ? WHERE compte_id != ?", (int(time.time()), base.compte_id))
+        db.run("UPDATE titres SET fiche_maj = ?, generique = '' WHERE compte_id != ?", (int(time.time()), base.compte_id))
     a_voir, recente = base.titre("À voir"), base.titre("Relue hier")
     _regler(app, a_voir, tmdb_id=78)
-    _regler(app, recente, tmdb_id=79, fiche_maj=int(time.time()) - 86400)
+    _regler(app, recente, tmdb_id=79, fiche_maj=int(time.time()) - 86400, generique="")
     base.titre("Ajout manuel")
     with app.app_context():
         assert fraicheur.titres_a_relire() == [a_voir, vieux]
@@ -446,12 +446,12 @@ def test_ancienne_base_la_colonne_s_ajoute(app, tmp_path, monkeypatch):
     import sqlite3
     import db
     conn = sqlite3.connect(tmp_path / "v31_4.db")
-    conn.executescript(db.SCHEMA.replace("    fiche_maj     INTEGER,", "    --"))
+    conn.executescript(db.SCHEMA.replace("    fiche_maj     INTEGER,", "    --").replace("    generique     TEXT,", "    --"))
     conn.execute("INSERT INTO titres (type, titre) VALUES ('film', 'Gardé')")
-    assert "fiche_maj" not in {r[1] for r in conn.execute("PRAGMA table_info(titres)")}
+    assert not {"fiche_maj", "generique"} & {r[1] for r in conn.execute("PRAGMA table_info(titres)")}
     db._migrate(conn)
     db._migrate(conn)
-    assert conn.execute("SELECT titre, fiche_maj FROM titres").fetchall() == [("Gardé", None)]
+    assert conn.execute("SELECT titre, fiche_maj, generique FROM titres").fetchall() == [("Gardé", None, None)]
 
 
 # ------------------------------------------------------------------ réponses allégées

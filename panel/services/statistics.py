@@ -100,6 +100,31 @@ def _compte_genres(compte_id):
     return counter.most_common(10)
 
 
+def _personnes(compte_id, limite=8):
+    """Acteurs et réalisateurs que l'on voit le plus : dans combien de titres vus
+    (une série compte dès son premier épisode vu), à partir de deux. À égalité, celui
+    qui a les plus grands rôles passe devant."""
+    comptes = {"casting": {}, "equipe": {}}
+    for r in db.q("""SELECT casting, equipe FROM titres t WHERE compte_id = ? AND (statut = 'vu'
+                     OR id IN (SELECT titre_id FROM visionnages)
+                     OR EXISTS (SELECT 1 FROM episodes e WHERE e.titre_id = t.id AND e.vu = 1))""",
+                  (compte_id,)):
+        for champ, connus in comptes.items():
+            deja = set()
+            for rang, p in enumerate(db.jload(r[champ], []) or []):
+                if not p.get("id") or p["id"] in deja or (champ == "equipe" and p.get("poste") != "Réalisateur"):
+                    continue
+                deja.add(p["id"])
+                c = connus.setdefault(p["id"], {"id": p["id"], "nom": p.get("nom"), "photo": None, "n": 0, "poids": 0})
+                c["n"] += 1
+                c["poids"] += 1 / (rang + 1)
+                c["photo"] = c["photo"] or p.get("photo")
+    def premiers(connus):
+        l = sorted((c for c in connus.values() if c["n"] > 1), key=lambda c: (-c["n"], -c["poids"]))
+        return [{k: v for k, v in c.items() if k != "poids"} for c in l[:limite]]
+    return {"acteurs": premiers(comptes["casting"]), "realisateurs": premiers(comptes["equipe"])}
+
+
 def _top_series_temps(compte_id, limit=8):
     """Séries les plus chronophages (temps vu, revisionnages inclus)."""
     rows = db.q(
@@ -199,6 +224,7 @@ def resume(compte_id):
                         "series_texte": duree_lisible(min_series)["texte"]},
         # Stat 4 — top séries chronophages.
         "top_series_temps": _top_series_temps(compte_id),
+        "personnes": _personnes(compte_id),
         # Stat 5 — total de re-visionnages.
         "revisionnages": _revisionnages(compte_id),
         # Stat 16 — records (film le plus revu, série la plus revue).
