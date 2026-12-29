@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 import pytest
 from conftest import ECRIRE, poster
+from tmdb import TMDBError
 
 HIER = (date.today() - timedelta(days=1)).isoformat()
 IL_Y_A_3_MOIS = (date.today() - timedelta(days=95)).isoformat()
@@ -23,6 +24,7 @@ class FauxTMDB:
     def __init__(self):
         self.personnes = {}
         self.recos = {}
+        self.en_cours = {}
 
     def _page(self, media, page):
         base, type_ = (0, "film") if media == "movie" else (1000, "serie")
@@ -33,6 +35,11 @@ class FauxTMDB:
 
     def recommendations(self, media, tmdb_id, page=1):
         return self.recos.get(tmdb_id, []) if page == 1 else []
+
+    def tv(self, i):
+        if i not in self.en_cours:
+            raise TMDBError("panne")
+        return {"en_cours": self.en_cours[i]}
 
     def person(self, i):
         return {"films": [], "a_venir": [], "recents": [], "metier": "Interprétation", "photo": None,
@@ -245,6 +252,7 @@ def test_et_maintenant(app, client, base, tmdb):
     d = client.get(f"/api/title/{finie}/et-maintenant").get_json()
     # À voir et recommandée, puis à voir du même genre, puis une nouvelle ; jamais une déjà vue.
     assert [t["tmdb_id"] for t in d["results"]] == [1002, 1001, 1060]
+    assert d["finie"] is False                      # TMDB ne répond pas : rien à fêter
     assert client.get(f"/api/title/{base.titre()}/et-maintenant").status_code == 404
 
 
@@ -306,3 +314,99 @@ def test_export_et_import_des_choix(app, client, base, tmdb):
             ancien = {k: v for k, v in dump.items() if k not in donnees.TABLES_COMPTE}
             donnees.importer(ancien, True)                       # fichier d'avant la v31.3
     assert [p["nom"] for p in client.get("/api/people/suivies").get_json()["personnes"]] == ["Cléo"]
+
+
+# ------------------------------------------- v31.6 : fêter la fin, générique, acteurs
+@pytest.mark.parametrize("en_cours, finie", [(False, True), (True, False)])
+def test_serie_vraiment_finie(app, client, base, tmdb, en_cours, finie):
+    import db
+    tid = base.serie(3, a_venir=0)
+    with app.app_context():
+        db.run("UPDATE titres SET tmdb_id = 1070 WHERE id = ?", (tid,))
+    tmdb.en_cours[1070] = en_cours
+    poster(client, f"/api/title/{tid}/suite", {"nombre": 3})
+    d = client.get(f"/api/title/{tid}/et-maintenant").get_json()
+    assert d["finie"] is finie and d["results"] == []
+    assert d["temps"]["episodes"] == 3 and d["temps"]["texte"] == "2 h 30"
+
+
+def _mots(*mots):
+    return {"id": 1, "title": "Film", "keywords": {"keywords": [{"id": i, "name": n} for i, n in mots]}}
+
+
+@pytest.mark.parametrize("fiche, attendu", [
+    (_mots((179430, "aftercreditsstinger")), "apres"),
+    (_mots((179431, "duringcreditsstinger"), (9, "heist")), "pendant"),
+    (_mots((179431, "during"), (179430, "after")), "deux"),
+    (_mots((9, "aftercreditsstinger")), "apres"),
+    (_mots((9, "heist")), ""),
+    ({"id": 1, "title": "Film"}, ""),
+])
+def test_scene_apres_le_generique(monkeypatch, fiche, attendu):
+    from tmdb import TMDB
+    demandes = []
+    t = TMDB("cle")
+    monkeypatch.setattr(t, "_get", lambda chemin, **p: demandes.append(p) or fiche)
+    assert t.movie(1)["generique"] == attendu
+    assert "keywords" in demandes[0]["append_to_response"]
+
+
+def _fiche(i, **plus):
+    return {"tmdb_id": i, "type": "film", "titre": f"Film {i}", "annee": 2020, "date_sortie": "2020-05-01",
+            "resume": "", "genres": [], "duree": 100, "affiche": None, "generique": "", **plus}
+
+
+def test_generique_enregistre_puis_relu(app, client, base):
+    from services import fraicheur, sync
+
+    class Un:
+        fiche = _fiche(501, generique="apres")
+
+        def movie(self, _):
+            return self.fiche
+    with app.test_request_context():
+        tid = sync.upsert_titre(Un.fiche, compte_id=base.compte_id)
+    lu = lambda: client.get(f"/api/title/{tid}").get_json()     # noqa: E731
+    assert lu()["titre"]["generique"] == "apres" and lu()["a_relire"] is False
+    import db
+    with app.app_context():
+        db.run("UPDATE titres SET generique = NULL WHERE id = ?", (tid,))       # un film d'avant la v31.6
+    assert lu()["a_relire"] is True
+    with app.app_context():
+        assert "generique" in fraicheur.relire(tid, Un())
+        Un.fiche = _fiche(501)                              # signalée par erreur, puis retirée
+        assert "generique" in fraicheur.relire(tid, Un())
+    assert lu()["titre"]["generique"] == "" and lu()["a_relire"] is False
+
+
+def test_acteurs_et_realisateurs(app, client, base):
+    import db
+    import json
+    def fiche(tid, acteurs, equipe=()):
+        with app.app_context():
+            db.run("UPDATE titres SET casting = ?, equipe = ? WHERE id = ?",
+                   (json.dumps([{"id": i, "nom": f"P{i}", "photo": None} for i in acteurs]),
+                    json.dumps([{"id": i, "nom": f"R{i}", "poste": p} for i, p in equipe]), tid))
+    R, M = "Réalisateur", "Musique"
+    fiche(base.titre(statut="vu"), [1, 2, 3], [(50, R), (60, M)])
+    fiche(base.titre(statut="vu"), [2, 1, 1], [(50, R), (60, M)])        # deux rôles : un seul titre
+    serie = base.serie(2, a_venir=0)
+    fiche(serie, [2, 4])
+    fiche(base.titre(statut="a_voir"), [1, 3], [(50, R)])                 # pas vu : ne compte pas
+    noms = lambda: client.get("/api/stats").get_json()["personnes"]      # noqa: E731
+    assert [(p["id"], p["n"]) for p in noms()["acteurs"]] == [(1, 2), (2, 2)]
+    assert [(p["id"], p["n"]) for p in noms()["realisateurs"]] == [(50, 2)]
+    poster(client, f"/api/title/{serie}/suite", {"nombre": 1})            # dès le premier épisode
+    assert [(p["id"], p["n"]) for p in noms()["acteurs"]] == [(2, 3), (1, 2)]
+
+
+def test_filmographie_sans_les_talk_shows(monkeypatch):
+    from tmdb import TMDB
+    def c(i, media, role, genres, pop):
+        return {"id": i, "media_type": media, "character": role, "genre_ids": genres, "popularity": pop,
+                "vote_count": pop, "title": f"T{i}", "name": f"T{i}", "release_date": "2010-01-01"}
+    credits = [c(1, "tv", "Self - Guest", [10767], 900), c(2, "tv", "", [10763], 800), c(3, "movie", "Lee", [28], 10),
+               c(4, "tv", "Self - Host", [10767], 5), c(5, "movie", "Self", [99], 4), c(6, "tv", "Bob", [35], 3)]
+    t = TMDB("cle")
+    monkeypatch.setattr(t, "_get", lambda *_a, **_k: {"id": 7, "name": "Ada", "combined_credits": {"cast": credits}})
+    assert [f["tmdb_id"] for f in t.person(7)["films"]] == [3, 4, 5, 6]

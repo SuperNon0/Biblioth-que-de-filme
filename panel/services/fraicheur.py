@@ -32,17 +32,21 @@ JOURS_VUS = 45                # titres vus : presque plus rien n'y change
 PAR_CYCLE = 60                # titres relus au plus par cycle (toutes les 6 h)
 
 # Colonnes relues : (nom, valeur vide acceptée). Les plateformes peuvent
-# redevenir vides (le film a quitté Netflix) ; un résumé, non.
+# redevenir vides (le film a quitté Netflix), une scène après le générique aussi
+# (signalée par erreur) ; un résumé, non.
 _CHAMPS = (("titre", False), ("annee", False), ("date_sortie", False), ("resume", False),
            ("genres", False), ("duree", False), ("fond", False), ("bande_annonce", False),
            ("note_tmdb", False), ("pays", False), ("plateformes", True), ("casting", False),
-           ("equipe", False), ("nb_saisons", False))
+           ("equipe", False), ("nb_saisons", False), ("generique", True))
 _JSON = ("genres", "plateformes", "casting", "equipe")
 
 
 def a_relire(titre, jours=JOURS_OUVERTURE):
-    """La fiche de ce titre est-elle trop vieille ?"""
-    return bool(titre.get("tmdb_id")) and (titre.get("fiche_maj") or 0) < time.time() - jours * JOUR
+    """La fiche de ce titre est-elle trop vieille, ou d'avant qu'on demande s'il y a
+    une scène après le générique ?"""
+    return bool(titre.get("tmdb_id")) and (
+        (titre.get("fiche_maj") or 0) < time.time() - jours * JOUR
+        or (titre["type"] == "film" and titre.get("generique") is None))
 
 
 def relire(titre_id, tmdb):
@@ -56,7 +60,8 @@ def relire(titre_id, tmdb):
         d = tmdb.movie(t["tmdb_id"]) if t["type"] == "film" else tmdb.tv(t["tmdb_id"])
     except TMDBError as exc:
         if getattr(exc, "code", 0) == 404:       # retiré de TMDB : on garde ce qu'on a
-            db.run("UPDATE titres SET fiche_maj = ? WHERE id = ?", (maintenant, titre_id))
+            db.run("UPDATE titres SET fiche_maj = ?, generique = COALESCE(generique, '') WHERE id = ?",
+                   (maintenant, titre_id))
             return []
         raise
     # Une alerte « au cinéma » pose la date des salles françaises : la date
@@ -104,8 +109,9 @@ def titres_a_relire(limite=PAR_CYCLE):
     recent = (date.today() - timedelta(days=120)).isoformat()
     return [r["id"] for r in db.q(
         """SELECT id FROM titres
-           WHERE tmdb_id IS NOT NULL AND COALESCE(fiche_maj, 0) <
+           WHERE tmdb_id IS NOT NULL AND (COALESCE(fiche_maj, 0) <
                  CASE WHEN statut != 'vu' OR date_sortie >= ? THEN ? ELSE ? END
+                 OR (type = 'film' AND generique IS NULL))
            ORDER BY statut = 'vu', COALESCE(fiche_maj, 0), date_ajout DESC LIMIT ?""",
         (recent, maintenant - JOURS_A_VOIR * JOUR, maintenant - JOURS_VUS * JOUR, limite))]
 

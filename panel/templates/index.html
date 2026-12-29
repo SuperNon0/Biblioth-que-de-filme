@@ -250,6 +250,10 @@
             <div class="rep"><p>Dans Futur, touche la cloche d'un film : tu seras prévenu sur Discord le jour de sa sortie (si tu es admin de la Passerelle). Un second toucher retire l'alerte.</p></div></details>
           <details id="aide-suivre"><summary><svg class="i acc" aria-hidden="true"><use href="#i-user"/></svg>Comment suivre un acteur ou un réalisateur ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>Touche son nom dans le casting d'une fiche, puis « Suivre ». Ses prochains films arrivent dans Futur → « Suivis »{% if is_super_admin %}, et la cloche te prévient le jour de leur sortie au cinéma{% endif %}.</p></div></details>
+          <details id="aide-reste"><summary><svg class="i acc" aria-hidden="true"><use href="#i-users"/></svg>Qu'est-ce qu'il me reste à voir d'un acteur ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>Dans <b>Profil</b>, « Tes acteurs » et « Tes réalisateurs » montrent ceux que tu as le plus vus. Touche un nom : ses titres que tu n'as pas encore vus s'affichent d'abord, et « Tous » montre le reste.</p></div></details>
+          <details id="aide-generique"><summary><svg class="i acc" aria-hidden="true"><use href="#i-seat"/></svg>Y a-t-il une scène après le générique ?<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="rep"><p>La fiche d'un film l'indique par « Reste assis », tout en haut des <b>Infos</b>. L'information vient des bénévoles de TMDB : si la fiche ne dit rien, c'est qu'on ne sait pas.</p></div></details>
           <details><summary><svg class="i acc" aria-hidden="true"><use href="#i-dice"/></svg>Je ne sais pas quoi regarder<svg class="i s18 chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="rep"><p>« Que regarder ? » dans la Bibliothèque pioche au hasard dans ta liste « À voir plus tard ». « Au hasard » dans Découvrir pioche dans tout le catalogue. « Swipe » te montre les titres un par un, pour choisir d'un geste : les tiens dans la Bibliothèque, des nouveaux dans Découvrir. Sur téléphone, « Que regarder ? » est dans le menu ⋯ de la Bibliothèque.</p></div></details>
 
@@ -306,7 +310,7 @@
 } | tojson }}</script>
 {% endblock %}
 {% block scripts %}
-{%- for js in ["commun", "cartes", "menu", "navigation", "fiche", "series", "swipe", "accueil", "bibliotheque",
+{%- for js in ["commun", "cartes", "menu", "navigation", "envol", "fiche", "series", "swipe", "accueil", "bibliotheque",
                "decouvrir", "futur", "listes", "profil", "parametres", "aide", "demarrage"] %}
 <script defer src="{{ asset('js/' ~ js ~ '.js') }}"></script>
 {%- endfor %}

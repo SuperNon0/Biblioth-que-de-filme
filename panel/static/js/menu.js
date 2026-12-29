@@ -131,7 +131,7 @@ const Actions = {
   },
 
   liste: (t) => choisirListes(t),
-  fiche: (t) => ouvrirFiche(t),
+  fiche: (t, depuis = null) => ouvrirFiche(t, { depuis }),
 };
 
 /* « Pas intéressé » : le titre n'est plus proposé (accueil, Découvrir, au hasard,
@@ -292,7 +292,7 @@ function ouvrirMenu(t, { depuis = null } = {}) {
     const nom = b.dataset.q;
     if (nom === "fiche" || nom === "liste") {
       await f.fermer();
-      Actions[nom](t);
+      Actions[nom](t, depuis);
       return;
     }
     const ok = await agir(t, nom, b);
@@ -366,7 +366,7 @@ function ouvrirPop(t, { x, y, ancre = null, depuis = null } = {}) {
     await p.fermer();
     const q = b.dataset.q;
     if (q[0] === "x") { extras[Number(q.slice(1))].f(); return; }
-    if (q === "fiche" || q === "liste") { Actions[q](t); return; }
+    if (q === "fiche" || q === "liste") { Actions[q](t, depuis || ancre); return; }
     agir(t, q, null);
   });
   // Flèches haut/bas dans le menu.
@@ -453,7 +453,7 @@ async function choisirListes(t) {
 /* Affiche ou ligne de liste : souris → la fiche ; doigt → le menu rapide (Q2). */
 const SEL_TITRE = ".po[data-k], .lt[data-k]";
 function activerTitre(t, depuis = null) {
-  if (pointeurFin() && dernierPointeur !== "touch") ouvrirFiche(t);
+  if (pointeurFin() && dernierPointeur !== "touch") ouvrirFiche(t, { depuis });
   else ouvrirMenu(t, { depuis });
 }
 document.addEventListener("click", (e) => {
@@ -511,6 +511,6 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   e.preventDefault();
-  if (nom === "fiche" || nom === "liste") Actions[nom](t);
+  if (nom === "fiche" || nom === "liste") Actions[nom](t, po);
   else agir(t, nom, null);
 });

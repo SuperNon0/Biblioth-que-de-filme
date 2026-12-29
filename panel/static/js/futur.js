@@ -165,13 +165,13 @@ $("#fut-agenda")?.addEventListener("click", async (e) => {
     if (await agir(t, "alerte", cloche)) vibrer();
     return;
   }
-  ouvrirFiche(t);
+  ouvrirFiche(t, { depuis: it });
 });
 $("#fut-agenda")?.addEventListener("keydown", (e) => {
   if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".ag-it")) return;
   e.preventDefault();
   const t = TITRES.get(e.target.dataset.k);
-  if (t) ouvrirFiche(t);
+  if (t) ouvrirFiche(t, { depuis: e.target });
 });
 
 Pages.futur = {

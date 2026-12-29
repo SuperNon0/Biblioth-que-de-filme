@@ -291,7 +291,7 @@ _lstDetail?.addEventListener("click", async (e) => {
     if (perso && row.nextElementSibling) items.push(["bas", "chevd", "Descendre"]);
     if (perso) items.push(["retirer", "minus", `Retirer de « ${D.liste.nom} »`, true]);
     menuAdapte(items, menu, (a) => {
-      if (a === "fiche") ouvrirFiche(t);
+      if (a === "fiche") ouvrirFiche(t, { depuis: row });
       else if (a === "menu") ouvrirMenu(t, { depuis: row });
       else if (a === "haut" || a === "bas") deplacerLigne(D, row, a === "haut" ? -1 : 1);
       else if (a === "retirer") retirerDeListe(D, t);

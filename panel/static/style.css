@@ -232,7 +232,13 @@
 /* ------------------------------------------------------------- fiche */
 .fiche { --fi-h: calc(58px + env(safe-area-inset-top, 0px)); position: fixed; inset: 0; z-index: 60; background: var(--bg); overflow-y: auto; overscroll-behavior: contain; animation: fiche-in .28s var(--ease); }
 @keyframes fiche-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+/* Ouverte depuis une affiche (envol.js) : la fiche apparaît sur place pendant que
+   l'affiche vole jusqu'à la sienne, cachée en attendant. */
+.fiche.depuis { animation-name: fondu; }
 .fiche.sort { animation: fiche-out .2s ease-in forwards; }
+.fiche.envol .fi-head .aff { visibility: hidden; box-shadow: none; }
+.fi-vol { position: fixed; z-index: 61; overflow: hidden; background: var(--img-bg); pointer-events: none; }
+.fi-vol img { width: 100%; height: 100%; object-fit: cover; }
 @keyframes fiche-out { to { opacity: 0; transform: translateY(14px); } }
 .fi-hero { position: relative; min-height: 300px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; isolation: isolate; }
 .fi-hero .fond { position: absolute; inset: -30px; background-size: cover; background-position: center 25%; filter: blur(22px) saturate(1.3); transform: scale(1.15); opacity: .75; z-index: -2; }
@@ -252,7 +258,7 @@
 .fiche.defile .fi-barre .ib.verre { background: var(--surface); border-color: var(--line); color: var(--text); }
 @media (min-width: 760px) { .fi-barre { padding-left: max(24px, calc((100% - 1120px) / 2 + 24px)); padding-right: max(24px, calc((100% - 1120px) / 2 + 24px)); } }
 .fi-head { position: relative; z-index: 2; display: flex; gap: 14px; align-items: flex-end; padding: calc(70px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px)); }
-.fi-head .aff { width: 104px; flex: none; aspect-ratio: 2 / 3; border-radius: var(--r-po); overflow: hidden; box-shadow: var(--sh-aff-l); background: var(--img-bg); }
+.fi-head .aff { width: 104px; flex: none; aspect-ratio: 2 / 3; border-radius: var(--r-po); overflow: hidden; box-shadow: var(--sh-aff-l); background: var(--img-bg); transition: box-shadow .25s; }
 .fi-head .aff img { width: 100%; height: 100%; object-fit: cover; }
 .fi-head .tx { min-width: 0; padding-bottom: 2px; }
 .fi-kick { font: 600 10.5px/1.3 var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
@@ -290,6 +296,12 @@
 .fi-h3 { font-family: var(--f-title); font-size: calc(19px * var(--t-scale)); margin: 22px 0 10px; display: flex; align-items: center; gap: 8px; }
 .fi-h3:first-child { margin-top: 2px; }
 .fi-h3 .muted { font-family: var(--f-body); font-size: 12.5px; }
+/* « Reste assis » : une scène pendant ou après le générique. */
+.assis { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 11px 14px; border-radius: 12px; background: var(--acc-dim); border: 1px solid var(--acc-line); max-width: 72ch; }
+.assis > svg.i { width: 24px; height: 24px; flex: none; color: var(--accent); }
+.assis .tx { min-width: 0; }
+.assis b { display: flex; align-items: center; gap: 6px; font-size: 14.5px; }
+.assis .tx > span { display: block; font-size: 13px; color: var(--soft); margin-top: 1px; }
 .resume { font-size: 14.5px; color: var(--soft); line-height: 1.6; max-width: 72ch; }
 .resume.plie { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .lire { color: var(--accent); font-weight: 600; font-size: 13.5px; margin-top: 4px; }
@@ -380,6 +392,10 @@
 .plu-a b { color: var(--text); }
 .plu-j { margin-top: 12px; }
 .ens-d { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
+/* Série vraiment terminée : le temps passé avec elle. */
+.fin-s { text-align: center; padding: 8px 0 4px; }
+.fin-s b { display: block; font-family: var(--f-title); font-weight: 400; font-size: clamp(40px, 11vw, 56px); line-height: 1.05; color: var(--accent); font-variant-numeric: tabular-nums; }
+.fin-s span { display: block; margin-top: 6px; font-size: 14px; color: var(--soft); }
 .ens-g { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .serie-act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .temps-serie { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: var(--soft); margin-bottom: 12px; }
@@ -488,6 +504,7 @@
 
 /* Page d'une personne. */
 .perso-act { margin-top: 16px; }
+.perso-seg { max-width: 420px; margin-bottom: 14px; }
 #fut-suivis { margin-bottom: 8px; }
 .perso-h { display: flex; gap: 16px; align-items: flex-end; }
 .perso-h .ph { width: 96px; aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--img-bg); flex: none; box-shadow: var(--shadow-s); }
@@ -634,6 +651,12 @@
 .hb .b { height: 12px; border-radius: 0 4px 4px 0; background: var(--accent); min-width: 3px; }
 .hb .b.alt { background: var(--prog); }
 .hb .n { font: 600 12px var(--f-mono); color: var(--text); text-align: right; white-space: nowrap; }
+.hb.gens { grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto; }
+.hb.gens .l { display: flex; align-items: center; gap: 9px; min-height: 36px; text-align: left; cursor: pointer; }
+.hb.gens .ph { width: 32px; height: 32px; flex: none; border-radius: 50%; overflow: hidden; background: var(--img-bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--muted); }
+.hb.gens .ph img { width: 100%; height: 100%; object-fit: cover; }
+.hb.gens .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hb.gens .l:hover .nm { color: var(--text); text-decoration: underline; }
 .hb .l.lien-t { cursor: pointer; }
 .hb .l.lien-t:hover { color: var(--text); text-decoration: underline; }
 .tl { position: relative; padding-left: 26px; }

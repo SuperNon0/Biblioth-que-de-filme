@@ -101,6 +101,7 @@ def upsert_titre(detail, statut="a_voir", compte_id=None):
         json.dumps(detail.get("equipe", []), ensure_ascii=False),
         detail.get("nb_saisons"),  # séries : sert à détecter une sync incomplète
         affiche_tmdb,              # URL TMDB publique (notifs Discord)
+        detail.get("generique"),   # films : scène pendant ou après le générique
     )
     if existing:
         db.run(
@@ -108,7 +109,8 @@ def upsert_titre(detail, statut="a_voir", compte_id=None):
                genres=?, duree=?, affiche=COALESCE(?, affiche), fond=?,
                bande_annonce=?, note_tmdb=?, pays=?, plateformes=?, casting=?,
                equipe=?, nb_saisons=COALESCE(?, nb_saisons),
-               affiche_url=COALESCE(?, affiche_url), maj=?, fiche_maj=? WHERE id=?""",
+               affiche_url=COALESCE(?, affiche_url), generique=COALESCE(?, generique),
+               maj=?, fiche_maj=? WHERE id=?""",
             fields[2:] + (now, now, existing["id"]),
         )
         titre_id = existing["id"]
@@ -117,8 +119,8 @@ def upsert_titre(detail, statut="a_voir", compte_id=None):
             """INSERT INTO titres
                (tmdb_id, type, titre, annee, date_sortie, resume, genres, duree,
                 affiche, fond, bande_annonce, note_tmdb, pays, plateformes, casting,
-                equipe, nb_saisons, affiche_url, compte_id, statut, date_ajout, maj, fiche_maj)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                equipe, nb_saisons, affiche_url, generique, compte_id, statut, date_ajout, maj, fiche_maj)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             fields + (compte_id, statut, now, now, now),
         )
     if not affiche:

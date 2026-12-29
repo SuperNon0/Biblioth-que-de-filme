@@ -296,7 +296,7 @@ class TMDB:
     # -- fiches détaillées -------------------------------------------------
     def movie(self, tmdb_id):
         d = self._get(f"/movie/{tmdb_id}",
-                      append_to_response="videos,watch/providers,credits")
+                      append_to_response="videos,watch/providers,credits,keywords")
         return self._movie_detail(d)
 
     def tv(self, tmdb_id):
@@ -399,6 +399,20 @@ class TMDB:
                 return c.get("name")
         return None
 
+    # Mots-clés posés par les bénévoles de TMDB (retrouvés par leur nom ou leur numéro).
+    _GENERIQUE = {"duringcreditsstinger": "pendant", 179431: "pendant",
+                  "aftercreditsstinger": "apres", 179430: "apres"}
+
+    @classmethod
+    def _generique(cls, d):
+        """Une scène cachée ? « pendant » ou « apres » le générique, « deux » quand il y
+        en a une de chaque, sinon « » (rien de connu : TMDB ne dit jamais « aucune »)."""
+        vues = set()
+        for m in (d.get("keywords") or {}).get("keywords") or []:
+            vues |= {cls._GENERIQUE.get(m.get("name")), cls._GENERIQUE.get(m.get("id"))}
+        vues.discard(None)
+        return "deux" if len(vues) == 2 else "".join(vues)
+
     def _cast(self, d, limit=20):
         return [{"id": c.get("id"), "nom": c.get("name"),
                  "personnage": c.get("character"),
@@ -450,11 +464,19 @@ class TMDB:
                         "connu_pour": connu[:3]})
         return out
 
+    @staticmethod
+    def _invite(c):
+        """De passage dans un talk-show, un journal ou une téléréalité ? Très populaires,
+        ces émissions passaient devant tous les films d'un acteur."""
+        role = (c.get("character") or "").lower()
+        return bool({10767, 10763, 10764} & set(c.get("genre_ids") or [])) \
+            and (not role or "self" in role) and "host" not in role and "present" not in role
+
     def person(self, person_id):
         """Fiche d'une personne : infos + filmographie (films et séries), rôles et
-        réalisations. ``films`` : les 40 titres les plus connus ; ``a_venir`` : ses
-        films pas encore sortis, du plus proche au plus lointain ; ``recents`` :
-        ceux sortis il y a moins de six mois."""
+        réalisations, sans les émissions où elle est seulement invitée. ``films`` : les
+        60 titres les plus connus ; ``a_venir`` : ses films pas encore sortis, du plus
+        proche au plus lointain ; ``recents`` : ceux sortis il y a moins de six mois."""
         d = self._get(f"/person/{person_id}",
                       append_to_response="combined_credits")
         credits = d.get("combined_credits", {})
@@ -465,7 +487,7 @@ class TMDB:
         seen, films = set(), []
         for c, role in titres:
             media = c.get("media_type")
-            if media not in ("movie", "tv"):
+            if media not in ("movie", "tv") or self._invite(c):
                 continue
             key = (c.get("id"), media)
             if key in seen:
@@ -489,7 +511,7 @@ class TMDB:
             "metier": self.METIERS.get(d.get("known_for_department") or "",
                                        d.get("known_for_department")),
             "photo": self.image_url(d.get("profile_path"), "w185"),
-            "films": films[:40],
+            "films": films[:60],
             "a_venir": [f for f in dates if f["date_sortie"] > jour],
             "recents": [f for f in dates if il_y_a_6_mois <= f["date_sortie"] <= jour],
         }
@@ -507,6 +529,7 @@ class TMDB:
             "realisateur": self._director(d),
             "casting": self._cast(d),
             "equipe": self._crew(d),
+            "generique": self._generique(d),
             # Saga / chronologie (ex. « Le Labyrinthe » 1-2-3) si le film en fait partie.
             "collection": ({"id": coll.get("id"), "nom": coll.get("name")}
                            if coll else None),

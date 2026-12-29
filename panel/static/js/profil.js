@@ -11,6 +11,11 @@ BULLES.journal = {
   d: "Chaque visionnage noté, du plus récent au plus ancien. Les épisodes regardés à la suite sont regroupés en une séance. Une ligne notée deux fois est signalée : tu peux la retirer du journal, tes épisodes vus ne changent pas.",
 };
 
+BULLES.personnes = {
+  t: "Tes acteurs et tes réalisateurs",
+  d: "Le nombre de titres que tu as vus avec chaque personne. Un titre revu ne compte qu'une fois, et une série compte dès son premier épisode. Touche un nom pour voir ses films que tu n'as pas encore vus.",
+};
+
 const Profil = { stats: null, events: [], suite: false, _perime: true, _req: 0 };
 document.addEventListener("ct:titre", () => { Profil._perime = true; if (Nav.page === "profil") majProfilBientot(); });
 const majProfilBientot = plusTard(() => chargerProfil(), 900);
@@ -95,11 +100,21 @@ function htmlStats(s) {
       <div class="hb">${gs.map((g) => `<span class="l">${esc(g.nom)}</span><span class="b" style="width:${Math.max(2, Math.round(g.n / hautG * 100))}%"></span>
         <span class="n">${nb(g.n)}</span>`).join("")}</div></div>`;
   }
+  // Acteurs et réalisateurs les plus vus : un nom mène à ce qu'il reste à voir de lui.
+  const gens = (cle, icone, titre) => {
+    const l = (s.personnes || {})[cle] || [];
+    return l.length ? `<div class="bloc"><h3 class="fi-h3">${ic(icone, "s18")}${titre}
+        <button type="button" class="q" data-q="personnes" aria-label="Comment c'est compté">?</button></h3>
+      <div class="hb gens">${l.map((p) => `<button type="button" class="l" data-pers="${Number(p.id)}" data-reste aria-label="${esc(p.nom)}, ${pluriel(p.n, "titre vu", "titres vus")}">
+          <span class="ph">${p.photo ? `<img src="${posterSrc(p.photo)}" alt="" loading="lazy">` : esc((p.nom || "?")[0])}</span><span class="nm">${esc(p.nom)}</span></button>
+        <span class="b" style="width:${Math.max(2, Math.round(p.n / l[0].n * 100))}%"></span><span class="n">${nb(p.n)}</span>`).join("")}</div></div>` : "";
+  };
+  const personnes = gens("acteurs", "users", "Tes acteurs") + gens("realisateurs", "film", "Tes réalisateurs");
   if (!s.nb_films && !s.nb_series) {
     return tuiles + videHtml("chart", "Pas encore de statistiques",
       "Marque des films ou des épisodes comme vus : le temps passé et tes goûts s'afficheront ici.");
   }
-  return `${tuiles}<div class="profil-g">${annees ? `<div class="large">${annees}</div>` : ""}${series}${genres}</div>`;
+  return `${tuiles}<div class="profil-g">${annees ? `<div class="large">${annees}</div>` : ""}${series}${genres}${personnes}</div>`;
 }
 
 /* ------------------------------------------------------- journal (P5) */
@@ -253,10 +268,10 @@ $("#pro-journal")?.addEventListener("click", (e) => {
   if (menu) {
     menuAdapte([["fiche", "info", "Ouvrir la fiche"],
       ["retirer", "trash", ids.length > 1 ? `Retirer ces ${ids.length} lignes du journal` : "Retirer du journal", true]],
-    menu, (a) => { if (a === "fiche") ouvrirFiche(t); else retirerDuJournal(ids); }, t.titre);
+    menu, (a) => { if (a === "fiche") ouvrirFiche(t, { depuis: ligne }); else retirerDuJournal(ids); }, t.titre);
     return;
   }
-  ouvrirFiche(t);
+  ouvrirFiche(t, { depuis: ligne });
 });
 $("#pro-journal")?.addEventListener("keydown", (e) => {
   if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".e[data-titre]")) return;

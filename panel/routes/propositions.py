@@ -11,7 +11,7 @@ import genres as genres_fr
 from context import get_tmdb
 from routes.discover import POOL, _bases_perso, _discover_mes_plateformes
 from routes.library import annotate_cards, carte_cols, sans_resumes
-from services import propositions
+from services import propositions, statistics
 from services.donnees import image_sure
 from tmdb import TMDBError
 
@@ -140,20 +140,28 @@ def swipe():
 @auth.login_required
 def et_maintenant(titre_id):
     """Trois séries qui ressemblent à celle qu'on vient de finir : d'abord celles de
-    « À voir » (recommandées par TMDB, puis de même genre), puis des nouvelles."""
+    « À voir » (recommandées par TMDB, puis de même genre), puis des nouvelles.
+
+    ``finie`` : la série est vraiment terminée (plus de tournage d'après TMDB), pas
+    seulement à jour ; ``temps`` : ce qu'on y a passé."""
     cid = auth.compte_courant_id()
     t = db.q1("SELECT id, tmdb_id, type, titre, genres FROM titres WHERE id = ? AND compte_id = ?",
               (titre_id, cid))
     if not t or t["type"] != "serie":
         return jsonify(error="Série introuvable."), 404
-    recos = []
+    recos, finie = [], False
     if t["tmdb_id"]:
         tmdb = get_tmdb()
+        fiche = POOL.submit(tmdb.tv, t["tmdb_id"])
         for tache in [POOL.submit(tmdb.recommendations, "tv", t["tmdb_id"], page=p) for p in (1, 2)]:
             try:
                 recos += tache.result()
             except TMDBError:
                 pass            # sans TMDB, il reste les séries « À voir » du même genre
+        try:
+            finie = fiche.result()["en_cours"] is False
+        except TMDBError:
+            pass                # on ne sait pas : rien à fêter
     rang = {it["tmdb_id"]: i for i, it in reversed(list(enumerate(recos)))}
     genres = set(genres_fr.normaliser(db.jload(t["genres"], [])))
     a_voir = annotate_cards(db.q(
@@ -174,4 +182,5 @@ def et_maintenant(titre_id):
             nouvelles.append(it)
     # Deux « voisines » au plus : il reste une place pour une vraie ressemblance.
     choix = (proches + voisines[:2] + nouvelles + voisines[2:])[:3]
-    return jsonify(titre=t["titre"], results=sans_resumes(choix))
+    return jsonify(titre=t["titre"], results=sans_resumes(choix), finie=finie,
+                   temps=statistics.temps_serie(titre_id))

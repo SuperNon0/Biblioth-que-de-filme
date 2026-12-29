@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS titres (
     casting       TEXT,                          -- JSON: [{"id","nom","personnage","photo"}]
     equipe        TEXT,                          -- JSON: [{"id","nom","poste","photo"}]
     nb_saisons    INTEGER,                       -- séries : nombre de saisons TMDB
+    generique     TEXT,                          -- films, scène cachée : pendant|apres|deux, '' = rien de connu, NULL = pas encore demandé
     statut        TEXT DEFAULT 'a_voir',         -- vu|a_voir|en_cours
     favori        INTEGER DEFAULT 0,
     ajout_manuel  INTEGER DEFAULT 0,
@@ -404,6 +405,9 @@ def _migrate(conn):
     # Plateformes, note, date de sortie… : relues de temps en temps (v31.5).
     if "fiche_maj" not in cols:
         conn.execute("ALTER TABLE titres ADD COLUMN fiche_maj INTEGER")
+    # Scène pendant ou après le générique (v31.6). Vide : la fiche est à relire.
+    if "generique" not in cols:
+        conn.execute("ALTER TABLE titres ADD COLUMN generique TEXT")
     ep_cols = {r[1] for r in conn.execute("PRAGMA table_info(episodes)")}
     if "notifie" not in ep_cols:
         conn.execute("ALTER TABLE episodes ADD COLUMN notifie INTEGER DEFAULT 0")
